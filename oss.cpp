@@ -87,7 +87,7 @@ int main(int argc, char* argv[]) {
      */
     signal(SIGALRM, handler);
     signal(SIGINT, handler);
-    alarm(3);
+    alarm(1);
 
 
     /*
@@ -236,6 +236,7 @@ int main(int argc, char* argv[]) {
     double printProcessTable = currentTime + 0.5;
     int id = 0;          //Hold the process id of next user to send message to
     int q = -1;          //Hold the queue number that OSS is dispatching from
+    int timeQuanta = 0;
 
     while (total < proc || count > 0) {
         //Determine if a new user should be launched abiding by the rules
@@ -260,6 +261,7 @@ int main(int argc, char* argv[]) {
         //Increment the clock
         currentTime = incrementClock(*sec, *nano);
 
+
         //Check if there is a process ready to run
         if (!q0.empty()) {
             id = q0.front();
@@ -283,34 +285,52 @@ int main(int argc, char* argv[]) {
         if (id != 0) {
             //Send a message to the ready user process
             buf.mtype = id;
+
+            fprintf(outputFile, "OSS: Dispatching process with PID %d from q%d at time %d:%d\n", id, q, *sec, *nano);
+            len = snprintf(buffer, sizeof(buffer),"OSS sent process %d a time quanta of %d\n", id, buf.intData);
+            write(STDOUT_FILENO, buffer, len);
+
             if (msgsnd(msqid, &buf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
                 cout << "OSS failed to send message to user " << id << "!" << endl;
                 signal(SIGTERM, handler);
             }
 
-            fprintf(outputFile, "OSS: Dispatching process with PID %d from q%d at time %d:%d\n", id, q, *sec, *nano);
-            len = snprintf(buffer, sizeof(buffer),"OSS sent a message to user %d\n", id);
-            write(STDOUT_FILENO, buffer, len);
-
 
             //Receive a message from user
-            if (msgrcv(msqid, &rcvbuf, sizeof(msgbuffer), getpid(), 0) == -1) {
+            timeQuanta = msgrcv(msqid, &rcvbuf, sizeof(msgbuffer), getpid(), 0);
+            if (timeQuanta == -1) {
                 cout << "OSS failed to receive message from user " << id << "!" << endl;
                 signal(SIGTERM, handler);
             }
-
-            //I stopped here and switched to coding the user so the messages function correctly
-            //OSS determines what the user did
-            if (rcvbuf.intData == 0) {
-                fprintf(outputFile, "OSS: User %d is planning to terminate\n", id);
-                wait(nullptr);
-                updateTable(id, count);
-            }
-
-            fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %d nanoseconds\n", id, buf.intData);
+            fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %d nanoseconds\n", id, timeQuanta);
             len = snprintf(buffer, sizeof(buffer),"OSS received a message from user %d\n", id);
             write(STDOUT_FILENO, buffer, len);
 
+            //OSS determines what the user sent back
+            if (timeQuanta == buf.intData) { // User used its entire time quanta
+                fprintf(outputFile, "OSS: Process %d used all of its time... Moving to a lower queue", id);
+
+                //Putting process into next queue
+                if (q != 2)
+                    q++;
+
+                if (q == 1)
+                    q1.push_front(id);
+                else
+                    q2.push_front(id);
+
+                printQueues();
+
+            } else if (timeQuanta < 0) { // User is going to terminate
+
+            } else { // User only used its partial time quanta and is going to block
+
+            }
+
+
+                fprintf(outputFile, "OSS: User %d is planning to terminate\n", id);
+                wait(nullptr);
+                updateTable(id, count);
             //Reset id for next pass
             id = 0;
         }

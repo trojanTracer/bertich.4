@@ -118,16 +118,22 @@ int main(int argc, char* argv[]) {
     /*
      *  Worker loop to send and receive messages until its termination time is reached
      */
+    //Initialize random engine generator
+    std::random_device rd;
+    std::mt19937 gen(rd());
+    std::uniform_real_distribution<> dis(1, 5);
+    int randomNumber = 0;
     double currentTime = *sec + *nano / 1e9;
+    int timeQuanta = 0;
 
     while (true) {
         //Receive message from OSS
-        if (msgrcv(msqid, &rvcbuf, sizeof(msgbuffer), getpid(), 0) == -1) {
+        timeQuanta = msgrcv(msqid, &rvcbuf, sizeof(msgbuffer), getpid(), 0);
+        if (timeQuanta == -1) {
             cout << "User " << getpid() << " failed to receive message from OSS!" << endl;
             exit(1);
         }
-
-        cout << "User " << getpid() << " received a message from OSS!" << endl << endl;
+        cout << "User " << getpid() << " received a time quanta of " << timeQuanta << endl << endl;
 
         //Check the clock
         currentTime = *sec + *nano / 1e9;
@@ -136,12 +142,25 @@ int main(int argc, char* argv[]) {
         if (currentTime > terminationTime)
             break;
 
-        //Send message back to oss
-        buf.mtype = getppid();
-        buf.intData = 1;
-        if (msgsnd(msqid, &buf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
-            cout << "User " << getpid() << " failed to send message to OSS!" << endl;
-            exit(1);
+        //Determine option 1 [80%] or option 2 [20%]
+        // randomNumber = dis(gen);
+        if (randomNumber == 3) {
+            //Option 2... Send message back to OSS containing a partial positive value
+            buf.mtype = getppid();
+            buf.intData = (terminationTime - currentTime) * 1e9;
+            if (msgsnd(msqid, &buf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
+                cout << "User " << getpid() << " failed to send message to OSS!" << endl;
+                exit(1);
+            }
+        } else {
+            //Option 1... Send message back to OSS containing the whole positive value called with
+            //Send message back to OSS
+            buf.mtype = getppid();
+            buf.intData = 1;
+            if (msgsnd(msqid, &buf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
+                cout << "User " << getpid() << " failed to send message to OSS!" << endl;
+                exit(1);
+            }
         }
 
         //Print out message statement
@@ -149,10 +168,10 @@ int main(int argc, char* argv[]) {
                        "User...\tPID: %d\tPPID: %d\n"
                        "SysClockSecs: %d\t SysClockNano: %03d,%03d,%03d\n"
                        "TermTimeSecs: %d\t TermTimeNano: %03d,%03d,%03d\n"
-                       "--%d message(s) sent since starting\n\n",
+                       " message(s) sent since starting\n\n",
                        getpid(), getppid(), *sec, *nano / 1000000, *nano / 1000 % 1000, *nano % 1000,
                        terminationSecs, terminationNano / 1000000, terminationNano / 1000 % 1000,
-                       terminationNano % 1000, messagesSent);
+                       terminationNano % 1000);
         write(STDOUT_FILENO, buffer, len);
     }
 
@@ -164,10 +183,9 @@ int main(int argc, char* argv[]) {
                    "User...\tPID: %d\tPPID: %d\n"
                    "SysClockSecs: %d\t SysClockNano: %03d,%03d,%03d\n"
                    "TermTimeSecs: %d\t TermTimeNano: %03d,%03d,%03d\n"
-                   "--Terminating after sending final message to OSS after %d received messages\n\n",
+                   "--Terminating after sending final message to OSS after received messages\n\n",
                    getpid(), getppid(), *sec, *nano / 1000000, *nano / 1000 % 1000, *nano % 1000,
-                   terminationSecs, terminationNano / 1000000, terminationNano / 1000 % 1000, terminationNano % 1000,
-                   messagesRcv);
+                   terminationSecs, terminationNano / 1000000, terminationNano / 1000 % 1000, terminationNano % 1000);
     write(STDOUT_FILENO, buffer, len);
 
 
@@ -240,6 +258,6 @@ void determineEndingTime(int &s, int &ns) {
 
 
     len = snprintf(buffer, sizeof(buffer),
-                   "User %d is now ending at %d second(s) and %d nanoseconds\n\n", getpid(), s, ns);
+                   "User %d is now ending after %d second(s) and %d nanoseconds\n\n", getpid(), s, ns);
     write(STDOUT_FILENO, buffer, len);
 }
