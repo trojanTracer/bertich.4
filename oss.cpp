@@ -13,6 +13,7 @@
 #include <csignal>
 #include <sched.h>
 #include <sys/msg.h>
+#include <deque>
 using namespace std;
 
 
@@ -21,12 +22,14 @@ using namespace std;
  */
 void help();
 int* createSharedMemory();
-double incrementClock(int&, int&, int);
+double incrementClock(int&, int&);
 void updateTable(long, int&);
 void launchUser(double, int, int);
 void fillTable(pid_t, int, int, int, int);
 void printTable(int, int, int);
 void handler(int);
+void sendMessage();
+void printQueues();
 
 
 /*
@@ -37,9 +40,11 @@ struct PCB {
     pid_t pid;
     int startSeconds;
     int startNano;
-    int endingTimeSecond;
-    int endingTimeNano;
-    int messagesSent;
+    int serviceTimeSecond;
+    int serviceTimeNano;
+    int eventWaitSec;
+    int eventWaitNano;
+    int blocked;
 };
 
 
@@ -61,11 +66,14 @@ PCB processTable[20];    //Creates an array of process tables
 int shm_id = -1;         //Shared memory id
 int len;                 //Used along with the buffer
 static char buffer[512]; //The buffer used to write into
-int* CLOCK = nullptr;
+int* CLOCK = nullptr;    //System clock
+string filename;         //The log file name variable
+int msqid;               //ID of the message
+FILE* outputFile;        //Point to the file
+deque<int> q0;           //Queue 0 with 25 ms time quanta. Holds the PID
+deque<int> q1;           //Queue 1 with 50 ms time quanta. Holds the PID
+deque<int> q2;           //Queue 2 with 100 ms time quanta. Holds the PID
 int totalRunTimeSeconds, totalRunTimeNano;
-string filename;
-int msqid;
-FILE* outputFile;
 
 
 int main(int argc, char* argv[]) {
@@ -79,7 +87,7 @@ int main(int argc, char* argv[]) {
      */
     signal(SIGALRM, handler);
     signal(SIGINT, handler);
-    alarm(60);
+    alarm(3);
 
 
     /*
@@ -207,7 +215,7 @@ int main(int argc, char* argv[]) {
 
     //Continue launching until simul is reached abiding by the specified interval period
     while (count < simul && total < proc) {
-        currentTime = incrementClock(*sec, *nano, count);
+        currentTime = incrementClock(*sec, *nano);
 
         if (currentTime >= nextLaunchTime) {
             launchUser(lifeTime, *sec, *nano);
@@ -226,50 +234,85 @@ int main(int argc, char* argv[]) {
      */
     //Calculate next time to print process table
     double printProcessTable = currentTime + 0.5;
-    int id;          //Hold the process id of next user to send message to
-    int TOTALMSG = 0;//Hold the total amount of messages sent
+    int id = 0;          //Hold the process id of next user to send message to
+    int q = -1;          //Hold the queue number that OSS is dispatching from
 
     while (total < proc || count > 0) {
+        //Determine if a new user should be launched abiding by the rules
+        if (count < simul && total < proc && currentTime >= nextLaunchTime) {
+            launchUser(lifeTime, *sec, *nano);
+
+            count++;
+            total++;
+
+            //Update next launch window
+            nextLaunchTime = currentTime + iter;
+        }
+
+
         //Increment the clock
-        currentTime = incrementClock(*sec, *nano, count);
+        currentTime = incrementClock(*sec, *nano);
 
-        //Send message to user
-        id = processTable[index].pid;
-        buf.mtype = id;
-        buf.intData = 1;
-        if (msgsnd(msqid, &buf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
-            cout << "OSS failed to send message to user " << id << "!" << endl;
-            signal(SIGTERM, handler);
+
+        //Determine if any blocked process should be changed to ready
+
+
+        //Increment the clock
+        currentTime = incrementClock(*sec, *nano);
+
+        //Check if there is a process ready to run
+        if (!q0.empty()) {
+            id = q0.front();
+            q0.pop_front();
+            buf.intData = 25;
+            q = 0;
+        } else if (!q1.empty()) {
+            id = q1.front();
+            q1.pop_front();
+            buf.intData = 50;
+            q = 1;
+        } else if (!q2.empty()) {
+            id = q2.front();
+            q2.pop_front();
+            buf.intData = 100;
+            q = 2;
+        } else {
+            //Increment the clock
+            currentTime = incrementClock(*sec, *nano);
         }
-        fprintf(outputFile, "OSS: sent a message to user %d at %d:%d\n", id, *sec, *nano);
-        len = snprintf(buffer, sizeof(buffer),"OSS sent a message to user %d\n", id);
-        write(STDOUT_FILENO, buffer, len);
-        processTable[index].messagesSent++;
-        TOTALMSG++;
+        if (id != 0) {
+            //Send a message to the ready user process
+            buf.mtype = id;
+            if (msgsnd(msqid, &buf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
+                cout << "OSS failed to send message to user " << id << "!" << endl;
+                signal(SIGTERM, handler);
+            }
 
-        //Calculate the index of the next user to send a message to
-        do {
-            index++;
-            if (index == 19)
-                index = 0;
-            if (processTable[index].occupied)
-                break;
-        }
-        while (true);
+            fprintf(outputFile, "OSS: Dispatching process with PID %d from q%d at time %d:%d\n", id, q, *sec, *nano);
+            len = snprintf(buffer, sizeof(buffer),"OSS sent a message to user %d\n", id);
+            write(STDOUT_FILENO, buffer, len);
 
-        //Receive message from user
-        if (msgrcv(msqid, &rcvbuf, sizeof(msgbuffer), getpid(), 0) == -1) {
-            cout << "OSS failed to receive message from user " << id << "!" << endl;
-            signal(SIGTERM, handler);
-        }
-        fprintf(outputFile, "OSS: received a message to user %d at %d:%d\n", id, *sec, *nano);
-        len = snprintf(buffer, sizeof(buffer),"OSS received a message from user %d\n", id);
-        write(STDOUT_FILENO, buffer, len);
 
-        if (rcvbuf.intData == 0) {
-            fprintf(outputFile, "OSS: User %d is planning to terminate\n", id);
-            wait(nullptr);
-            updateTable(id, count);
+            //Receive a message from user
+            if (msgrcv(msqid, &rcvbuf, sizeof(msgbuffer), getpid(), 0) == -1) {
+                cout << "OSS failed to receive message from user " << id << "!" << endl;
+                signal(SIGTERM, handler);
+            }
+
+            //I stopped here and switched to coding the user so the messages function correctly
+            //OSS determines what the user did
+            if (rcvbuf.intData == 0) {
+                fprintf(outputFile, "OSS: User %d is planning to terminate\n", id);
+                wait(nullptr);
+                updateTable(id, count);
+            }
+
+            fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %d nanoseconds\n", id, buf.intData);
+            len = snprintf(buffer, sizeof(buffer),"OSS received a message from user %d\n", id);
+            write(STDOUT_FILENO, buffer, len);
+
+            //Reset id for next pass
+            id = 0;
         }
 
 
@@ -279,17 +322,6 @@ int main(int argc, char* argv[]) {
 
             //Update next time interval
             printProcessTable = currentTime + 0.5;
-        }
-
-        //Launch a new user abiding by the rules
-        if (count < simul && total < proc && currentTime >= nextLaunchTime) {
-            launchUser(lifeTime, *sec, *nano);
-
-            count++;
-            total++;
-
-            //Update next launch window
-            nextLaunchTime = currentTime + iter;
         }
     }
 
@@ -306,7 +338,6 @@ int main(int argc, char* argv[]) {
 
     cout << "\nOSS Terminating... \tPID: " << getpid() << "\tPPID: " << getppid() << endl;
     cout << total << " user(s) were launched and terminated" << endl;
-    cout << "OSS sent a total of " << TOTALMSG << " messages" << endl;
 
 
     /*
@@ -343,8 +374,8 @@ void printTable(int pid, int s, int ns) {
             len += snprintf(buffer + len, sizeof(buffer) - len,
                             "%-8d %-10d %-8d %-12d  %-12d   %-18d   %-12d        %-8d\n",
                             i, processTable[i].occupied, processTable[i].pid, processTable[i].startSeconds,
-                            processTable[i].startNano, processTable[i].endingTimeSecond,
-                            processTable[i].endingTimeNano, processTable[i].messagesSent);
+                            processTable[i].startNano, processTable[i].serviceTimeSecond,
+                            processTable[i].serviceTimeNano, processTable[i].blocked);
         }
     }
     len += snprintf(buffer + len, sizeof(buffer) - len, "\n");
@@ -367,14 +398,14 @@ void fillTable(pid_t ID, int startS, int startN, int endS, int endN) {
     processTable[index].startSeconds = startS;
     processTable[index].startNano = startN;
 
-    processTable[index].endingTimeSecond = endS + startS;
-    processTable[index].endingTimeNano = endN + startN;
+    processTable[index].serviceTimeSecond = endS + startS;
+    processTable[index].serviceTimeNano = endN + startN;
 
-    processTable[index].messagesSent = 0;
+    processTable[index].blocked = false;
 
-    if (processTable[index].endingTimeNano >= 1e9) {
-        processTable[index].endingTimeNano -= 1e9;
-        processTable[index].endingTimeSecond++;
+    if (processTable[index].serviceTimeNano >= 1e9) {
+        processTable[index].serviceTimeNano -= 1e9;
+        processTable[index].serviceTimeSecond++;
     }
 }
 
@@ -426,13 +457,9 @@ int* createSharedMemory() {
  *  Function to increment the clock
  *  Adjust the incrementation value in this function
  */
-double incrementClock(int& seconds, int& nanoseconds, int users) {
-    //No users left... This prevents the division by zero
-    if (users == 0)
-        return seconds + nanoseconds / 1e9;
-
+double incrementClock(int& seconds, int& nanoseconds) {
     //Change incrementation value here!!
-    nanoseconds += 250 * 1e6 / users;
+    nanoseconds += 1e7;
 
     //Normalize clock when nanoseconds reaches/exceeds 1,000,000,000
     if (nanoseconds >= 1e9) {
@@ -459,9 +486,9 @@ void updateTable(long id, int& count) {
     processTable[index].pid = 0;
     processTable[index].startSeconds = 0;
     processTable[index].startNano = 0;
-    processTable[index].endingTimeSecond = 0;
-    processTable[index].endingTimeNano = 0;
-    processTable[index].messagesSent = 0;
+    processTable[index].serviceTimeSecond = 0;
+    processTable[index].serviceTimeNano = 0;
+    processTable[index].blocked = false;
 
     count--;
 }
@@ -491,6 +518,11 @@ void launchUser(double lifeTime, int seconds, int nanoseconds) {
         signal(SIGTERM, handler);
     }
 
+    //Each newly launched process gets put into the q0
+    fprintf(outputFile, "Generating process with PID %d and putting it in q0 at time %d:%d\n", userpid, seconds, nanoseconds);
+    q0.push_back(userpid);
+    printQueues();
+
     fillTable(userpid, seconds, nanoseconds, lifeSeconds, lifeNanoseconds);
 }
 
@@ -519,4 +551,31 @@ void handler(int sig) {
     fclose(outputFile);
 
     exit(1);
+}
+
+/*
+ *  Function to print the three queues
+ */
+void printQueues() {
+    fprintf(outputFile, "OSS: q0[");
+    for (int i : q0) {
+        fprintf(outputFile, "%d,", i);
+    }
+
+    fprintf(outputFile, "]\tq1[");
+    for (int i : q1) {
+        fprintf(outputFile, "%d,", i);
+    }
+
+    fprintf(outputFile, "]\tq2[");
+    for (int i : q2) {
+        fprintf(outputFile, "%d,", i);
+    }
+
+    // fprintf(outputFile, "]\tblocked[");
+    // for (int i : q2) {
+    //     fprintf(outputFile, "%d,", i);
+    // }
+
+    fprintf(outputFile, "]\n");
 }

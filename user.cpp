@@ -119,8 +119,6 @@ int main(int argc, char* argv[]) {
      *  Worker loop to send and receive messages until its termination time is reached
      */
     double currentTime = *sec + *nano / 1e9;
-    int messagesSent = 0;
-    int messagesRcv = 0;
 
     while (true) {
         //Receive message from OSS
@@ -128,7 +126,6 @@ int main(int argc, char* argv[]) {
             cout << "User " << getpid() << " failed to receive message from OSS!" << endl;
             exit(1);
         }
-        messagesRcv++;
 
         cout << "User " << getpid() << " received a message from OSS!" << endl << endl;
 
@@ -146,7 +143,6 @@ int main(int argc, char* argv[]) {
             cout << "User " << getpid() << " failed to send message to OSS!" << endl;
             exit(1);
         }
-        messagesSent++;
 
         //Print out message statement
         len = snprintf(buffer, sizeof(buffer),
