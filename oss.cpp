@@ -76,6 +76,7 @@ deque<int> q0;           //Queue 0 with 25 ms time quanta. Holds the PID
 deque<int> q1;           //Queue 1 with 50 ms time quanta. Holds the PID
 deque<int> q2;           //Queue 2 with 100 ms time quanta. Holds the PID
 deque<int> blocked;      //Blocked queue. Holds the PID
+int logLines = 0;        //Hold the number of log lines
 int totalRunTimeSeconds, totalRunTimeNano;
 
 
@@ -140,7 +141,7 @@ int main(int argc, char* argv[]) {
         //Must be ran with at least 1 process simultaneously. Must not be ran with more than 20 simultaneously.
         simul = 1;
     }
-    if (lifeTime < 0 || lifeTime > 20) {
+    if (lifeTime <= 0 || lifeTime > 20) {
         //Each user must for a positive amount of time. No user can run for more than 20 seconds.
         lifeTime = 0.5;
     }
@@ -309,7 +310,11 @@ int main(int argc, char* argv[]) {
             //Send a message to the user process
             sndbuf.mtype = id;
 
-            fprintf(outputFile, "OSS: Dispatching process with PID %d from q%d at time %d:%d\n", id, q, *sec, *nano);
+            if (logLines < 10000) {
+                fprintf(outputFile, "OSS: Dispatching process with PID %d from q%d at time %d:%d\n", id, q, *sec, *nano);
+                logLines++;
+            }
+
             printf("OSS sent process %d a time quanta of %d\n\n", id, sndbuf.intData);
 
             if (msgsnd(msqid, &sndbuf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
@@ -324,10 +329,17 @@ int main(int argc, char* argv[]) {
                 signal(SIGTERM, handler);
             }
             timeQuanta = rcvbuf.intData;
-            if (timeQuanta >= 0)
-                fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %dms\n", id, timeQuanta);
-            else
-                fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %dms\n", id, -timeQuanta);
+            if (timeQuanta >= 0) {
+                if (logLines < 10000) {
+                    fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %dms\n", id, timeQuanta);
+                    logLines++;
+                }
+            } else {
+                if (logLines < 10000) {
+                    fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %dms\n", id, -timeQuanta);
+                    logLines++;
+                }
+            }
             printf("OSS received a message from user %d\n", id);
 
 
@@ -342,13 +354,22 @@ int main(int argc, char* argv[]) {
 
                 if (q == 1) {
                     q1.push_back(id);
-                    fprintf(outputFile, "OSS: Process %d used all of its time... Moving it to q1 queue\n", id);
+                    if (logLines < 10000) {
+                        fprintf(outputFile, "OSS: Process %d used all of its time... Moving it to q1 queue\n", id);
+                        logLines++;
+                    }
                 } else if (q == 2) {
                     q2.push_back(id);
-                    fprintf(outputFile, "OSS: Process %d used all of its time... Moving it to q2 queue\n", id);
+                    if (logLines < 10000) {
+                        fprintf(outputFile, "OSS: Process %d used all of its time... Moving it to q2 queue\n", id);
+                        logLines++;
+                    }
                 } else {
                     q2.push_back(id);
-                    fprintf(outputFile, "OSS: Process %d used all of its time... Keeping it in q2 queue\n", id);
+                    if (logLines < 10000) {
+                        fprintf(outputFile, "OSS: Process %d used all of its time... Keeping it in q2 queue\n", id);
+                        logLines++;
+                    }
                 }
 
                 printQueues();
@@ -357,7 +378,10 @@ int main(int argc, char* argv[]) {
                 //User is going to terminate
                 incrementClock(*sec, *nano, -timeQuanta);
 
-                fprintf(outputFile, "OSS: User %d is planning to terminate\n", id);
+                if (logLines < 10000) {
+                    fprintf(outputFile, "OSS: User %d is planning to terminate\n", id);
+                    logLines++;
+                }
                 printf("User %d is planning to terminate\n", id);
 
                 wait(nullptr);
@@ -369,7 +393,10 @@ int main(int argc, char* argv[]) {
                 //User only used its partial time quanta and is going to block
                 incrementClock(*sec, *nano, timeQuanta);
 
-                fprintf(outputFile, "OSS: Process %d used only %dms and will block for 200ms\n", id, timeQuanta);
+                if (logLines < 10000) {
+                    fprintf(outputFile, "OSS: Process %d used only %dms and will block for 200ms\n", id, timeQuanta);
+                    logLines++;
+                }
                 printf("User %d is planning to block until ", id);
                 blockProcess(id, *sec, *nano);
             }
@@ -407,7 +434,10 @@ int main(int argc, char* argv[]) {
         signal(SIGTERM, handler);
     }
 
-    fprintf(outputFile, "\nOSS Terminating... \tPID: %d\tPPID: %d\n", getpid(), getppid());
+    if (logLines < 10000) {
+        fprintf(outputFile, "\nOSS Terminating... \tPID: %d\tPPID: %d\n", getpid(), getppid());
+        logLines++;
+    }
     printf("\nOSS Terminating... \tPID: %d\tPPID: %d\n", getpid(), getppid());
     printf("%d user(s) were launched and terminated\n", total);
 
@@ -436,11 +466,13 @@ void printTable(int pid, int s, int ns) {
                    "SysClockSecs: %d\t"
                    "SysClockNano: %03d,%03d,%03d\n",
                    pid, s, ns / 1000000, ns / 1000 % 1000, ns % 1000);
+    logLines++;
 
     len += snprintf(buffer + len, sizeof(buffer) - len, "-----Process Table-----\n"
                     "%-1s  %-4s  %-8s %-12s %-12s   %-18s   %-13s  %s %s %s\n",
                     "#", "Used", "PID", "StartS(est)", "StartN(est)", "ServiceTimeS(est)",
                     "ServiceTimeN(est)", "EventWaitS(est)", "EventWaitN(est)", "Blocked");
+    logLines++;
 
     for (int i = 0; i < 20; i++) {
         if (processTable[i].occupied) {
@@ -450,10 +482,13 @@ void printTable(int pid, int s, int ns) {
                             processTable[i].startNano, processTable[i].serviceTimeSecond,
                             processTable[i].serviceTimeNano, processTable[i].eventWaitSec,
                             processTable[i].eventWaitNano, processTable[i].blocked);
+            logLines++;
         }
     }
     len += snprintf(buffer + len, sizeof(buffer) - len, "\n");
     write(STDOUT_FILENO, buffer, len);
+    if (logLines < 10000)
+        fprintf(outputFile, "%s", buffer);
 }
 
 
@@ -600,8 +635,11 @@ void launchUser(double lifeTime, int seconds, int nanoseconds) {
     }
 
     //Each newly launched process gets put into the q0
-    fprintf(outputFile, "OSS: :Generating process with PID %d and putting it in q0 at time %d:%d\n", userpid, seconds,
-            nanoseconds);
+    if (logLines < 10000) {
+        fprintf(outputFile, "OSS: :Generating process with PID %d and putting it in q0 at time %d:%d\n", userpid, seconds,
+                nanoseconds);
+        logLines++;
+    }
     q0.push_back(userpid);
     printQueues();
 
@@ -640,27 +678,30 @@ void handler(int sig) {
  *  Function to print the four queues
  */
 void printQueues() {
-    fprintf(outputFile, "\nOSS: q0[");
-    for (int i : q0) {
-        fprintf(outputFile, "%d,", i);
-    }
+    if (logLines < 10000) {
+        fprintf(outputFile, "\nOSS: q0[");
+        for (int i : q0) {
+            fprintf(outputFile, "%d,", i);
+        }
 
-    fprintf(outputFile, "]\tq1[");
-    for (int i : q1) {
-        fprintf(outputFile, "%d,", i);
-    }
+        fprintf(outputFile, "]\tq1[");
+        for (int i : q1) {
+            fprintf(outputFile, "%d,", i);
+        }
 
-    fprintf(outputFile, "]\tq2[");
-    for (int i : q2) {
-        fprintf(outputFile, "%d,", i);
-    }
+        fprintf(outputFile, "]\tq2[");
+        for (int i : q2) {
+            fprintf(outputFile, "%d,", i);
+        }
 
-    fprintf(outputFile, "]\tblocked[");
-    for (int i : blocked) {
-        fprintf(outputFile, "%d,", i);
-    }
+        fprintf(outputFile, "]\tblocked[");
+        for (int i : blocked) {
+            fprintf(outputFile, "%d,", i);
+        }
 
-    fprintf(outputFile, "]\n\n");
+        fprintf(outputFile, "]\n\n");
+        logLines++;
+    }
 }
 
 
@@ -700,8 +741,11 @@ void unblockProcess(int s, int n) {
     for (auto& i : processTable) {
         if (i.occupied && i.blocked) {
             if (s >= i.eventWaitSec && n >= i.eventWaitNano) {
-                fprintf(outputFile, "OSS: Process %d has become unblocked\n", i.pid);
-                fprintf(outputFile, "OSS: Moving process %d from the blocked queue to q0\n", i.pid);
+                if (logLines < 10000) {
+                    fprintf(outputFile, "OSS: Process %d has become unblocked\n", i.pid);
+                    fprintf(outputFile, "OSS: Moving process %d from the blocked queue to q0\n", i.pid);
+                    logLines++;
+                }
                 i.blocked = 0;
                 i.eventWaitSec = 0;
                 i.eventWaitNano = 0;
