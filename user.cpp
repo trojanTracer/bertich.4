@@ -116,11 +116,12 @@ int main(int argc, char* argv[]) {
      */
     //Initialize random engine generator
     int randomOption = 0;
+    int randomTime = 0;
     int timeQuanta = 0;
     std::random_device rd;
     std::mt19937 gen(rd());
-    std::uniform_real_distribution<> option(1, 5);
-    std::uniform_real_distribution<> time(1, timeQuanta);
+    std::uniform_int_distribution<> option(1, 5);
+    std::uniform_int_distribution<> time(0, timeQuanta);
 
     while (true) {
         //Receive message from OSS
@@ -140,9 +141,12 @@ int main(int argc, char* argv[]) {
         //Determine option 1 [80%] or option 2 [20%]
         sndbuf.mtype = getppid();
         randomOption = option(gen);
+
         if (randomOption == 3) {
             //Option 2... Send message back to OSS containing a partial random positive value
-            sndbuf.intData = time(gen);
+            randomTime = time(gen);
+            cout << "The random time chosen was " << 15 << endl;
+            sndbuf.intData = 15;
             if (msgsnd(msqid, &sndbuf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
                 printf("User %d failed to send message to OSS!\n", getpid());
                 exit(1);
