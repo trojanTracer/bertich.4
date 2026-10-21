@@ -23,28 +23,30 @@ using namespace std;
 void help();
 int* createSharedMemory();
 double incrementClock(int&, int&, int);
-void updateTable(long, int&);
+void deleteEntry(int, int&);
 void launchUser(double, int, int);
-void fillTable(pid_t, int, int, int, int);
+void fillTable(pid_t, int, int);
 void printTable(int, int, int);
 void handler(int);
 void sendMessage();
 void printQueues();
+void updateTable(int, int, int, int);
+void unblockProcess();
 
 
 /*
  *  Define the Process Control Table
  */
 struct PCB {
-    bool occupied;
-    pid_t pid;
-    int startSeconds;
-    int startNano;
-    int serviceTimeSecond;
-    int serviceTimeNano;
-    int eventWaitSec;
-    int eventWaitNano;
-    int blocked;
+    bool occupied;              //Boolean whether the spot is taken or not
+    pid_t pid;                  //Process id number
+    int startSeconds;           //Simulated seconds of when the process starts... Estimate
+    int startNano;              //Simulated nanoseconds of when the process starts.. Estimate
+    int serviceTimeSecond;      //Total simulated seconds the process has been scheduled... Estimate
+    int serviceTimeNano;        //Total simulated nanoseconds the process has been scheduled... Estimate
+    int eventWaitSec;           //Simulated seconds until the process becomes unblocked
+    int eventWaitNano;          //Simulated nanoseconds until the process becomes unblocked
+    int blocked;                //Boolean whether the process is blocked or not
 };
 
 
@@ -73,6 +75,7 @@ FILE* outputFile;        //Point to the file
 deque<int> q0;           //Queue 0 with 25 ms time quanta. Holds the PID
 deque<int> q1;           //Queue 1 with 50 ms time quanta. Holds the PID
 deque<int> q2;           //Queue 2 with 100 ms time quanta. Holds the PID
+deque<int> blocked;      //Blocked queue. Holds the PID
 int totalRunTimeSeconds, totalRunTimeNano;
 
 
@@ -200,7 +203,6 @@ int main(int argc, char* argv[]) {
      */
     int count = 0; //Current number of processes running
     int total = 0; //Total number of processes that have launched
-    int index = 0; //Holds the PCB index of a user process
 
     //Launch the first user and fill PCB
     launchUser(lifeTime, *sec, *nano);
@@ -236,6 +238,7 @@ int main(int argc, char* argv[]) {
     int id = 0; //Hold the process id of next user to send message to
     int q = -1; //Hold the queue number that OSS is dispatching from
     int timeQuanta = 0;
+    int index = 0;
 
     while (total < proc || count > 0) {
         //Determine if a new user should be launched abiding by the rules
@@ -255,7 +258,7 @@ int main(int argc, char* argv[]) {
 
 
         //Determine if any blocked process should be changed to ready
-
+        unblockProcess();
 
         //Increment the clock
         currentTime = incrementClock(*sec, *nano, 0);
@@ -285,6 +288,20 @@ int main(int argc, char* argv[]) {
             currentTime = incrementClock(*sec, *nano, 0);
         }
         if (id != 0) {
+            //Increment the processes schedule time in the process table
+            for (auto & i : processTable) {
+                if (i.pid == id)
+                    break;
+                index++;
+            }
+            processTable[index].serviceTimeNano += sndbuf.intData;
+
+            //Normalize clock when nanoseconds reaches/exceeds 1,000,000,000
+            if (processTable[index].serviceTimeNano >= 1e9) {
+                processTable[index].serviceTimeNano -= 1e9;
+                processTable[index].serviceTimeSecond++;
+            }
+
             //Send a message to the ready user process
             sndbuf.mtype = id;
 
@@ -303,15 +320,16 @@ int main(int argc, char* argv[]) {
                 signal(SIGTERM, handler);
             }
             timeQuanta = rcvbuf.intData;
-            fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %d milliseconds\n", id, timeQuanta);
+            fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %dms\n", id, timeQuanta);
             printf("OSS received a message from user %d\n", id);
 
 
             //OSS determines what the user sent back
             if (timeQuanta == sndbuf.intData) {
                 // User used its entire time quanta
-                fprintf(outputFile, "OSS: Process %d used all of its time... Moving it to a lower queue\n", id);
                 incrementClock(*sec, *nano, timeQuanta);
+
+                fprintf(outputFile, "OSS: Process %d used all of its time... Moving it to a lower queue\n", id);
 
                 //Putting process into next queue
                 if (q != 2)
@@ -326,20 +344,26 @@ int main(int argc, char* argv[]) {
             }
             else if (timeQuanta < 0) {
                 // User is going to terminate
+                incrementClock(*sec, *nano, -timeQuanta);
+
                 fprintf(outputFile, "OSS: User %d is planning to terminate\n", id);
-                timeQuanta = -timeQuanta;
-                incrementClock(*sec, *nano, timeQuanta);
 
                 wait(nullptr);
-                updateTable(id, count);
+                deleteEntry(id, count);
             }
             else {
                 // User only used its partial time quanta and is going to block
+                incrementClock(*sec, *nano, timeQuanta);
+
+                fprintf(outputFile, "OSS: Process %d used only %dms and will block for 200ms\n", id, timeQuanta);
+                blocked.push_front(id);
+                updateTable(0, id, *sec, *nano);
             }
 
 
-            //Reset id for next pass
+            //Reset id and index for next pass
             id = 0;
+            index = 0;
         }
 
 
@@ -392,17 +416,18 @@ void printTable(int pid, int s, int ns) {
                    "SysClockNano: %03d,%03d,%03d\n",
                    pid, s, ns / 1000000, ns / 1000 % 1000, ns % 1000);
 
-    len += snprintf(buffer + len, sizeof(buffer) - len,
-                    "-----Process Table-----\n%-8s %-10s %-8s %-12s  %-12s   %-18s   %-12s   %s\n",
-                    "Entry", "Occupied", "PID", "StartS(est.)", "StartN(est.)", "EndingTimeS(est.)",
-                    "EndingTimeN(est.)", "MessagesSent(est)");
+    len += snprintf(buffer + len, sizeof(buffer) - len,"-----Process Table-----\n"
+                    "%-1s  %-4s  %-8s %-12s %-12s   %-18s   %-13s  %s %s %s\n",
+                    "#", "Used", "PID", "StartS(est)", "StartN(est)", "ServiceTimeS(est)",
+                    "ServiceTimeN(est)", "EventWaitS(est)", "EventWaitN(est)","Blocked");
     for (int i = 0; i < 20; i++) {
         if (processTable[i].occupied) {
             len += snprintf(buffer + len, sizeof(buffer) - len,
-                            "%-8d %-10d %-8d %-12d  %-12d   %-18d   %-12d        %-8d\n",
+                            "%-1d  %-4d  %-8d %-12d %-12d   %-18d   %-18d %-15d %-15d %d\n",
                             i, processTable[i].occupied, processTable[i].pid, processTable[i].startSeconds,
                             processTable[i].startNano, processTable[i].serviceTimeSecond,
-                            processTable[i].serviceTimeNano, processTable[i].blocked);
+                            processTable[i].serviceTimeNano, processTable[i].eventWaitSec,
+                            processTable[i].eventWaitNano, processTable[i].blocked);
         }
     }
     len += snprintf(buffer + len, sizeof(buffer) - len, "\n");
@@ -413,7 +438,7 @@ void printTable(int pid, int s, int ns) {
 /*
  *  Function to fill the Process Control Block table
  */
-void fillTable(pid_t ID, int startS, int startN, int endS, int endN) {
+void fillTable(pid_t ID, int startS, int startN) {
     //Find the first available process table slot
     int index = 0;
     while (processTable[index].occupied == true)
@@ -425,15 +450,13 @@ void fillTable(pid_t ID, int startS, int startN, int endS, int endN) {
     processTable[index].startSeconds = startS;
     processTable[index].startNano = startN;
 
-    processTable[index].serviceTimeSecond = endS + startS;
-    processTable[index].serviceTimeNano = endN + startN;
+    processTable[index].serviceTimeSecond = 0;
+    processTable[index].serviceTimeNano = 0;
+
+    processTable[index].eventWaitSec = 0;
+    processTable[index].eventWaitNano = 0;
 
     processTable[index].blocked = false;
-
-    if (processTable[index].serviceTimeNano >= 1e9) {
-        processTable[index].serviceTimeNano -= 1e9;
-        processTable[index].serviceTimeSecond++;
-    }
 }
 
 
@@ -505,7 +528,7 @@ double incrementClock(int& seconds, int& nanoseconds, int user) {
 /*
  *  Function to delete an entry in the process table
  */
-void updateTable(long id, int& count) {
+void deleteEntry(int id, int& count) {
     int index = 0;
 
     //Find the index of the PID entry in the process table
@@ -519,6 +542,8 @@ void updateTable(long id, int& count) {
     processTable[index].startNano = 0;
     processTable[index].serviceTimeSecond = 0;
     processTable[index].serviceTimeNano = 0;
+    processTable[index].eventWaitSec = 0;
+    processTable[index].eventWaitNano = 0;
     processTable[index].blocked = false;
 
     count--;
@@ -557,7 +582,7 @@ void launchUser(double lifeTime, int seconds, int nanoseconds) {
     q0.push_back(userpid);
     printQueues();
 
-    fillTable(userpid, seconds, nanoseconds, lifeSeconds, lifeNanoseconds);
+    fillTable(userpid, seconds, nanoseconds);
 }
 
 
@@ -587,6 +612,7 @@ void handler(int sig) {
     exit(1);
 }
 
+
 /*
  *  Function to print the four queues
  */
@@ -612,4 +638,42 @@ void printQueues() {
     // }
 
     fprintf(outputFile, "]\n");
+}
+
+
+/*
+ *  Function to update process table for blocking/unblocking processes
+ */
+void updateTable(int flag, int id, int s, int n) {
+    int index = 0;
+
+    //Find the index of the PID entry in the process table
+    while (processTable[index].pid != id)
+        index++;
+
+    //Flag 0 --> process is going to be blocked
+    if (flag == 0) {
+        processTable[index].blocked = true;
+        processTable[index].eventWaitNano = n + 200 * 1e6;
+
+        //Normalize clock when nanoseconds reaches/exceeds 1,000,000,000
+        if (processTable[index].eventWaitNano >= 1e9) {
+            processTable[index].eventWaitNano -= 1e9;
+            processTable[index].eventWaitSec++;
+        }
+    }
+
+    //Flag 1 --> process is going to be unblocked
+    if (flag == 1)
+        processTable[index].blocked = false;
+}
+
+
+/*
+ *  Function to go through process table and determine processes that need to be unblocked
+ */
+void unblockProcess() {
+    for (int i = 0; i < 20; i++) {
+
+    }
 }

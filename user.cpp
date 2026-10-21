@@ -115,12 +115,12 @@ int main(int argc, char* argv[]) {
      *  Worker loop to send and receive messages until its termination time is reached
      */
     //Initialize random engine generator
+    int randomOption = 0;
+    int timeQuanta = 0;
     std::random_device rd;
     std::mt19937 gen(rd());
-    std::uniform_real_distribution<> dis(1, 5);
-    int randomNumber = 0;
-    double currentTime = *sec + *nano / 1e9;
-    int timeQuanta = 0;
+    std::uniform_real_distribution<> option(1, 5);
+    std::uniform_real_distribution<> time(1, timeQuanta);
 
     while (true) {
         //Receive message from OSS
@@ -133,17 +133,16 @@ int main(int argc, char* argv[]) {
 
         //Check the clock and determine if its time to terminate
         if (*sec >= terminationSecs && *nano + timeQuanta * 1e6 >= terminationNano) {
-            cout << *sec << "\t" << *nano + timeQuanta * 1e6 << " milliseconds" << endl;
-            timeQuanta = *nano - timeQuanta * 1e6;
+            timeQuanta = abs((terminationNano - *nano) / 1e6);
             break;
         }
 
         //Determine option 1 [80%] or option 2 [20%]
-        // randomNumber = dis(gen);
-        if (randomNumber == 3) {
-            //Option 2... Send message back to OSS containing a partial positive value
-            sndbuf.mtype = getppid();
-            sndbuf.intData = (terminationTime - currentTime) * 1e9;
+        sndbuf.mtype = getppid();
+        randomOption = option(gen);
+        if (randomOption == 3) {
+            //Option 2... Send message back to OSS containing a partial random positive value
+            sndbuf.intData = time(gen);
             if (msgsnd(msqid, &sndbuf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
                 printf("User %d failed to send message to OSS!\n", getpid());
                 exit(1);
@@ -151,8 +150,6 @@ int main(int argc, char* argv[]) {
         }
         else {
             //Option 1... Send message back to OSS containing the whole positive value called with
-            //Send message back to OSS
-            sndbuf.mtype = getppid();
             sndbuf.intData = timeQuanta;
             if (msgsnd(msqid, &sndbuf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
                 printf("User %d failed to send message to OSS!\n", getpid());
@@ -160,7 +157,7 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        //Print out message statement
+        //Print out normal message statement
         len = snprintf(buffer, sizeof(buffer),
                        "User...\tPID: %d\tPPID: %d\n"
                        "SysClockSecs: %d\t SysClockNano: %03d,%03d,%03d\n"
@@ -187,7 +184,6 @@ int main(int argc, char* argv[]) {
     /*
      *  Send final termination message to OSS
      */
-    printf("User %d is sending OSS %d!\n", getpid(), timeQuanta);
     sndbuf.intData = -timeQuanta;
     if (msgsnd(msqid, &sndbuf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
         printf("User %d failed to send message to OSS!\n", getpid());
