@@ -74,7 +74,7 @@ FILE* outputFile;        //Pointer to the log file
 deque<int> q0;           //Queue 0 with 25 ms time quanta. Holds the PID
 deque<int> q1;           //Queue 1 with 50 ms time quanta. Holds the PID
 deque<int> q2;           //Queue 2 with 100 ms time quanta. Holds the PID
-deque<int> blocked;      //Blocked queue. Holds the PID
+int blocked[20];         //Array of blocked queue processes. Holds the PID
 int logLines = 0;        //Hold the number of log lines
 int overHeadTime[2];     //Hold the time OSS held the CPU [sec, ns]
 int cpuTime[2];          //Hold the time a user process held the CPU [sec, ns]
@@ -456,16 +456,16 @@ int main(int argc, char* argv[]) {
     /*
      *  Determine statistics of CPU efficiency and print final summary
      */
-    double cpuUtilization = (*sec + *nano) / (cpuTime[0] + cpuTime[1]);
-
-    fprintf(outputFile, "System clock is at %d:%d\n", *sec, *nano);
-    fprintf(outputFile, "CPU time is at %d:%d\n", cpuTime[0], cpuTime[1]);
+    double cpuUtilization = (cpuTime[0] * 1e9 + cpuTime[1]) / (*sec * 1e9 + *nano);
 
     fprintf(outputFile, "\nOSS Terminating... \tPID: %d\tPPID: %d\n", getpid(), getppid());
     printf("\nOSS Terminating... \tPID: %d\tPPID: %d\n", getpid(), getppid());
     printf("%d user(s) were launched and terminated\n", total);
 
-    fprintf(outputFile, "Total CPU utilization %0.2f%%\n", cpuUtilization * 100);
+    fprintf(outputFile, "Syst clock ended at:  %.0fns\n", *sec * 1e9 + *nano);
+    fprintf(outputFile, "Time OSS was on CPU:  %.0fns\n", overHeadTime[0] * 1e9 + overHeadTime[1]);
+    fprintf(outputFile, "Time user was on CPU: %.0fns\n", cpuTime[0] * 1e9 + cpuTime[1]);
+    fprintf(outputFile, "Total CPU utilization %.2f%%\n", cpuUtilization * 100);
 
     /*
      *  End of program
@@ -716,7 +716,7 @@ void handler(int sig) {
 
 
 /*
- *  Function to print the four queues
+ *  Function to print the three queues and the blocked list
  */
 void printQueues() {
     if (logLines < 10000) {
@@ -736,8 +736,9 @@ void printQueues() {
         }
 
         fprintf(outputFile, "]\tblocked[");
-        for (int i : blocked) {
-            fprintf(outputFile, "%d,", i);
+        for (int i = 0; i < 20; i++) {
+            if (blocked[i] != 0)
+                fprintf(outputFile, "%d,", blocked[i]);
         }
 
         fprintf(outputFile, "]\n\n");
@@ -767,7 +768,7 @@ void blockProcess(int id, int s, int n) {
     }
 
     //Put blocked process into the queue
-    blocked.push_back(id);
+    blocked[index] = id;
 
     printf("%d:%d\n", processTable[index].eventWaitSec, processTable[index].eventWaitNano);
 
@@ -781,21 +782,21 @@ void blockProcess(int id, int s, int n) {
 int unblockProcess(int s, int n) {
     int flag = 0;
 
-    for (auto& i : processTable) {
-        if (i.occupied && i.blocked) {
-            if (s >= i.eventWaitSec && n >= i.eventWaitNano) {
+    for (int i = 0; i < 20; i++) {
+        if (processTable[i].occupied && processTable[i].blocked) {
+            if (s >= processTable[i].eventWaitSec && n >= processTable[i].eventWaitNano) {
                 if (logLines < 10000) {
-                    fprintf(outputFile, "OSS: Process %d has become unblocked\n", i.pid);
-                    fprintf(outputFile, "OSS: Moving process %d from the blocked queue to q0\n", i.pid);
+                    fprintf(outputFile, "OSS: Process %d has become unblocked\n", processTable[i].pid);
+                    fprintf(outputFile, "OSS: Moving process %d from the blocked queue to q0\n", processTable[i].pid);
                     logLines++;
                 }
-                i.blocked = 0;
-                i.eventWaitSec = 0;
-                i.eventWaitNano = 0;
+                processTable[i].blocked = 0;
+                processTable[i].eventWaitSec = 0;
+                processTable[i].eventWaitNano = 0;
 
                 //Put the process in q0 and remove from the blocked queue
-                q0.push_back(i.pid);
-                blocked.pop_front();
+                q0.push_back(processTable[i].pid);
+                blocked[i] = 0;
                 flag = 1;
             }
         }
