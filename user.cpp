@@ -138,7 +138,6 @@ int main(int argc, char* argv[]) {
         }
 
         //Determine option 1 [80%] or option 2 [20%]
-        sndbuf.mtype = getppid();
         randomOption = option(gen);
 
         if (randomOption == 3) {

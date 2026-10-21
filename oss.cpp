@@ -38,15 +38,15 @@ void unblockProcess(int, int);
  *  Define the Process Control Table
  */
 struct PCB {
-    bool occupied; //Boolean whether the spot is taken or not
-    pid_t pid; //Process id number
-    int startSeconds; //Simulated seconds of when the process starts... Estimate
-    int startNano; //Simulated nanoseconds of when the process starts.. Estimate
-    int serviceTimeSecond; //Total simulated seconds the process has been scheduled... Estimate
-    int serviceTimeNano; //Total simulated nanoseconds the process has been scheduled... Estimate
-    int eventWaitSec; //Simulated seconds until the process becomes unblocked
-    int eventWaitNano; //Simulated nanoseconds until the process becomes unblocked
-    int blocked; //Boolean whether the process is blocked or not
+    bool occupied;          //Boolean whether the spot is taken or not
+    pid_t pid;              //Process id number
+    int startSeconds;       //Simulated seconds of when the process starts... Estimate
+    int startNano;          //Simulated nanoseconds of when the process starts.. Estimate
+    int serviceTimeSecond;  //Total simulated seconds the process has been scheduled... Estimate
+    int serviceTimeNano;    //Total simulated nanoseconds the process has been scheduled... Estimate
+    int eventWaitSec;       //Simulated seconds until the process becomes unblocked
+    int eventWaitNano;      //Simulated nanoseconds until the process becomes unblocked
+    int blocked;            //Boolean whether the process is blocked or not
 };
 
 
@@ -68,10 +68,10 @@ PCB processTable[20];    //Creates an array of process tables
 int shm_id = -1;         //Shared memory id
 int len;                 //Used along with the buffer
 static char buffer[512]; //The buffer used to write into
-int* CLOCK = nullptr;    //System clock
+int* CLOCK = nullptr;    //System clock pointer
 string filename;         //The log file name variable
 int msqid;               //ID of the message
-FILE* outputFile;        //Point to the file
+FILE* outputFile;        //Pointer to the log file
 deque<int> q0;           //Queue 0 with 25 ms time quanta. Holds the PID
 deque<int> q1;           //Queue 1 with 50 ms time quanta. Holds the PID
 deque<int> q2;           //Queue 2 with 100 ms time quanta. Holds the PID
@@ -97,8 +97,8 @@ int main(int argc, char* argv[]) {
      */
     //Check if no arguments are provided
     if (argc == 1) {
-        printf("Use option -h for assistance");
-        printf("Running oss with default arguments...");
+        printf("Use option -h for assistance\n");
+        printf("Running oss with default arguments...\n");
     }
 
     while ((option = getopt(argc, argv, "hn:s:t:i:f:")) != -1) {
@@ -122,7 +122,7 @@ int main(int argc, char* argv[]) {
             filename = optarg;
             break;
         default:
-            cout << "Use option -h for assistance" << endl;
+            printf("Use option -h for assistance\n");
             return 1;
             break;
         }
@@ -288,6 +288,9 @@ int main(int argc, char* argv[]) {
             //Increment the clock
             currentTime = incrementClock(*sec, *nano, 0);
         }
+
+
+        //There exists a process ready to run
         if (id != 0) {
             //Increment the processes schedule time in the process table
             for (auto& i : processTable) {
@@ -303,7 +306,7 @@ int main(int argc, char* argv[]) {
                 processTable[index].serviceTimeSecond++;
             }
 
-            //Send a message to the ready user process
+            //Send a message to the user process
             sndbuf.mtype = id;
 
             fprintf(outputFile, "OSS: Dispatching process with PID %d from q%d at time %d:%d\n", id, q, *sec, *nano);
@@ -315,36 +318,43 @@ int main(int argc, char* argv[]) {
             }
 
 
-            //Receive a message from user
+            //Receive a message from the user process
             if (msgrcv(msqid, &rcvbuf, sizeof(msgbuffer), getpid(), 0) == -1) {
                 printf("OSS failed to receive message from user %d!\n", id);
                 signal(SIGTERM, handler);
             }
             timeQuanta = rcvbuf.intData;
-            fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %dms\n", id, timeQuanta);
+            if (timeQuanta >= 0)
+                fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %dms\n", id, timeQuanta);
+            else
+                fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %dms\n", id, -timeQuanta);
             printf("OSS received a message from user %d\n", id);
 
 
             //OSS determines what the user sent back
             if (timeQuanta == sndbuf.intData) {
-                // User used its entire time quanta
+                //User used its entire time quanta
                 incrementClock(*sec, *nano, timeQuanta);
 
-                fprintf(outputFile, "OSS: Process %d used all of its time... Moving it to a lower queue\n", id);
 
                 //Putting process into next queue
-                if (q != 2)
-                    q++;
+                q++;
 
-                if (q == 1)
+                if (q == 1) {
                     q1.push_front(id);
-                else
+                    fprintf(outputFile, "OSS: Process %d used all of its time... Moving it to q1 queue\n", id);
+                } else if (q == 2) {
                     q2.push_front(id);
+                    fprintf(outputFile, "OSS: Process %d used all of its time... Moving it to q2 queue\n", id);
+                } else {
+                    q2.push_front(id);
+                    fprintf(outputFile, "OSS: Process %d used all of its time... Keeping it in q2 queue\n", id);
+                }
 
                 printQueues();
             }
             else if (timeQuanta < 0) {
-                // User is going to terminate
+                //User is going to terminate
                 incrementClock(*sec, *nano, -timeQuanta);
 
                 fprintf(outputFile, "OSS: User %d is planning to terminate\n", id);
@@ -353,7 +363,7 @@ int main(int argc, char* argv[]) {
                 deleteEntry(id, count);
             }
             else {
-                // User only used its partial time quanta and is going to block
+                //User only used its partial time quanta and is going to block
                 incrementClock(*sec, *nano, timeQuanta);
 
                 fprintf(outputFile, "OSS: Process %d used only %dms and will block for 200ms\n", id, timeQuanta);
@@ -381,14 +391,16 @@ int main(int argc, char* argv[]) {
      *  Check if process table is truly empty and print the final summary
      */
     bool flag = false;
-    for (int i = 0; i < 20; i++)
-        if (processTable[i].occupied)
+    for (auto & i : processTable)
+        if (i.occupied)
             flag = true;
-    if (flag)
-        cout << "Process table is not empty" << endl;
+    if (flag) {
+        printf("Process table is not empty!\n");
+        signal(SIGTERM, handler);
+    }
 
-    cout << "\nOSS Terminating... \tPID: " << getpid() << "\tPPID: " << getppid() << endl;
-    cout << total << " user(s) were launched and terminated" << endl;
+    printf("\nOSS Terminating... \tPID: %d\tPPID: %d\n", getpid(), getppid());
+    printf("%d user(s) were launched and terminated\n", total);
 
 
     /*
@@ -399,7 +411,7 @@ int main(int argc, char* argv[]) {
     CLOCK = nullptr;
     shmctl(shm_id, IPC_RMID, nullptr);
     if (msgctl(msqid, IPC_RMID, nullptr) == -1) {
-        cout << "msgctl to get rid of queue in parent failed" << endl;
+        printf("msgctl to get rid of queue in parent failed\n");
         exit(1);
     }
     return 0;
@@ -420,6 +432,7 @@ void printTable(int pid, int s, int ns) {
                     "%-1s  %-4s  %-8s %-12s %-12s   %-18s   %-13s  %s %s %s\n",
                     "#", "Used", "PID", "StartS(est)", "StartN(est)", "ServiceTimeS(est)",
                     "ServiceTimeN(est)", "EventWaitS(est)", "EventWaitN(est)", "Blocked");
+
     for (int i = 0; i < 20; i++) {
         if (processTable[i].occupied) {
             len += snprintf(buffer + len, sizeof(buffer) - len,
@@ -483,19 +496,19 @@ int* createSharedMemory() {
 
     int shm_key = ftok("oss.cpp", 0);
     if (shm_key == -1) {
-        cout << "Parent:... Error in ftok" << endl;
+        printf("Parent:... Error in ftok\n");
         exit(1);
     }
 
     shm_id = shmget(shm_key, BUFF_SZ, 0700 | IPC_CREAT);
     if (shm_id == -1) {
-        cout << "Parent:... Error in shmget" << endl;
+        printf("Parent:... Error in shmget\n");
         exit(1);
     }
 
     int* clock = (int*)shmat(shm_id, nullptr, 0);
     if (clock == nullptr) {
-        cout << "Parent:... Error in shmat" << endl;
+        printf("Parent:... Error in shmat\n");
         exit(1);
     }
 
@@ -591,7 +604,7 @@ void launchUser(double lifeTime, int seconds, int nanoseconds) {
  *  Function to kill all user processes in the process table and free up shared memory
  */
 void handler(int sig) {
-    cout << "*** Process Termination ***" << endl;
+    printf("\n\n*** Process Termination ***\n");
 
     //Send kill signal to all users in the process table
     for (auto& i : processTable)
@@ -605,7 +618,7 @@ void handler(int sig) {
 
     //Get rid of message queue
     if (msgctl(msqid, IPC_RMID, nullptr) == -1)
-        cout << "msgctl to get rid of queue in parent failed" << endl;
+        printf("msgctl to get rid of queue in parent failed\n");
 
     //Close the log file
     fclose(outputFile);
@@ -678,7 +691,7 @@ void unblockProcess(int s, int n) {
             if (i.eventWaitSec >= s && i.eventWaitNano >= n) {
                 i.blocked = false;
 
-                //Put the process back in the q0 and remove the blocked queue
+                //Put the process in q0 and remove from the blocked queue
                 q0.push_back(i.pid);
                 blocked.pop_front();
             }
