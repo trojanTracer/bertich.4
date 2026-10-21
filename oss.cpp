@@ -22,7 +22,7 @@ using namespace std;
  */
 void help();
 int* createSharedMemory();
-double incrementClock(int&, int&);
+double incrementClock(int&, int&, int);
 void updateTable(long, int&);
 void launchUser(double, int, int);
 void fillTable(pid_t, int, int, int, int);
@@ -89,14 +89,13 @@ int main(int argc, char* argv[]) {
     signal(SIGINT, handler);
     alarm(1);
 
-
     /*
      *  Parse the command line arguments (-h -n -s -t -i)
      */
     //Check if no arguments are provided
     if (argc == 1) {
-        cout << "Use option -h for assistance" << endl;
-        cout << "Running oss with default arguments..." << endl << endl;
+        printf("Use option -h for assistance");
+        printf("Running oss with default arguments...");
     }
 
     while ((option = getopt(argc, argv, "hn:s:t:i:f:")) != -1) {
@@ -138,9 +137,9 @@ int main(int argc, char* argv[]) {
         //Must be ran with at least 1 process simultaneously. Must not be ran with more than 20 simultaneously.
         simul = 1;
     }
-    if (lifeTime < 1 || lifeTime > 20) {
-        //Each user must run for at least 1 second. No user can run for more than 20 seconds.
-        lifeTime = 3;
+    if (lifeTime < 0 || lifeTime > 20) {
+        //Each user must for a positive amount of time. No user can run for more than 20 seconds.
+        lifeTime = 0.5;
     }
     if (iter <= 0 || iter > 10) {
         //Interval has to be positive. Must not be more than 10 seconds
@@ -177,23 +176,23 @@ int main(int argc, char* argv[]) {
     /*
      * Set-up the message queue for OSS
      */
-    msgbuffer buf;
+    msgbuffer sndbuf;
     msgbuffer rcvbuf;
     key_t key;
     system("touch msgq.txt");
 
     // Get a key for our message queue
     if ((key = ftok("msgq.txt", 1)) == -1) {
-        cout << "Parent:... Error in ftok" << endl;
+        printf("Parent:... Error in ftok\n");
         signal(SIGTERM, handler);
     }
 
     // Create our message queue
     if ((msqid = msgget(key, PERMS | IPC_CREAT)) == -1) {
-        cout << "Parent:... Error in msgget" << endl;
+        printf("Parent:... Error in msgget\n");
         signal(SIGTERM, handler);
     }
-    cout << "Message queue created" << endl << endl;
+    printf("OSS has created the message queue\n\n");
 
 
     /*
@@ -215,7 +214,7 @@ int main(int argc, char* argv[]) {
 
     //Continue launching until simul is reached abiding by the specified interval period
     while (count < simul && total < proc) {
-        currentTime = incrementClock(*sec, *nano);
+        currentTime = incrementClock(*sec, *nano, 0);
 
         if (currentTime >= nextLaunchTime) {
             launchUser(lifeTime, *sec, *nano);
@@ -234,8 +233,8 @@ int main(int argc, char* argv[]) {
      */
     //Calculate next time to print process table
     double printProcessTable = currentTime + 0.5;
-    int id = 0;          //Hold the process id of next user to send message to
-    int q = -1;          //Hold the queue number that OSS is dispatching from
+    int id = 0; //Hold the process id of next user to send message to
+    int q = -1; //Hold the queue number that OSS is dispatching from
     int timeQuanta = 0;
 
     while (total < proc || count > 0) {
@@ -252,63 +251,67 @@ int main(int argc, char* argv[]) {
 
 
         //Increment the clock
-        currentTime = incrementClock(*sec, *nano);
+        currentTime = incrementClock(*sec, *nano, 0);
 
 
         //Determine if any blocked process should be changed to ready
 
 
         //Increment the clock
-        currentTime = incrementClock(*sec, *nano);
+        currentTime = incrementClock(*sec, *nano, 0);
 
 
         //Check if there is a process ready to run
         if (!q0.empty()) {
             id = q0.front();
             q0.pop_front();
-            buf.intData = 25;
+            sndbuf.intData = 25;
             q = 0;
-        } else if (!q1.empty()) {
+        }
+        else if (!q1.empty()) {
             id = q1.front();
             q1.pop_front();
-            buf.intData = 50;
+            sndbuf.intData = 50;
             q = 1;
-        } else if (!q2.empty()) {
+        }
+        else if (!q2.empty()) {
             id = q2.front();
             q2.pop_front();
-            buf.intData = 100;
+            sndbuf.intData = 100;
             q = 2;
-        } else {
+        }
+        else {
             //Increment the clock
-            currentTime = incrementClock(*sec, *nano);
+            currentTime = incrementClock(*sec, *nano, 0);
         }
         if (id != 0) {
             //Send a message to the ready user process
-            buf.mtype = id;
+            sndbuf.mtype = id;
 
             fprintf(outputFile, "OSS: Dispatching process with PID %d from q%d at time %d:%d\n", id, q, *sec, *nano);
-            len = snprintf(buffer, sizeof(buffer),"OSS sent process %d a time quanta of %d\n", id, buf.intData);
-            write(STDOUT_FILENO, buffer, len);
+            printf("OSS sent process %d a time quanta of %d\n\n", id, sndbuf.intData);
 
-            if (msgsnd(msqid, &buf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
-                cout << "OSS failed to send message to user " << id << "!" << endl;
+            if (msgsnd(msqid, &sndbuf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
+                printf("OSS failed to send message to user %d!\n", id);
                 signal(SIGTERM, handler);
             }
 
 
             //Receive a message from user
-            timeQuanta = msgrcv(msqid, &rcvbuf, sizeof(msgbuffer), getpid(), 0);
-            if (timeQuanta == -1) {
-                cout << "OSS failed to receive message from user " << id << "!" << endl;
+            if (msgrcv(msqid, &rcvbuf, sizeof(msgbuffer), getpid(), 0) == -1) {
+                printf("OSS failed to receive message from user %d!\n", id);
                 signal(SIGTERM, handler);
             }
-            fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %d nanoseconds\n", id, timeQuanta);
-            len = snprintf(buffer, sizeof(buffer),"OSS received a message from user %d\n", id);
-            write(STDOUT_FILENO, buffer, len);
+            timeQuanta = rcvbuf.intData;
+            fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %d milliseconds\n", id, timeQuanta);
+            printf("OSS received a message from user %d\n", id);
+
 
             //OSS determines what the user sent back
-            if (timeQuanta == buf.intData) { // User used its entire time quanta
-                fprintf(outputFile, "OSS: Process %d used all of its time... Moving to a lower queue", id);
+            if (timeQuanta == sndbuf.intData) {
+                // User used its entire time quanta
+                fprintf(outputFile, "OSS: Process %d used all of its time... Moving it to a lower queue\n", id);
+                incrementClock(*sec, *nano, timeQuanta);
 
                 //Putting process into next queue
                 if (q != 2)
@@ -320,17 +323,21 @@ int main(int argc, char* argv[]) {
                     q2.push_front(id);
 
                 printQueues();
+            }
+            else if (timeQuanta < 0) {
+                // User is going to terminate
+                fprintf(outputFile, "OSS: User %d is planning to terminate\n", id);
+                timeQuanta = -timeQuanta;
+                incrementClock(*sec, *nano, timeQuanta);
 
-            } else if (timeQuanta < 0) { // User is going to terminate
-
-            } else { // User only used its partial time quanta and is going to block
-
+                wait(nullptr);
+                updateTable(id, count);
+            }
+            else {
+                // User only used its partial time quanta and is going to block
             }
 
 
-                fprintf(outputFile, "OSS: User %d is planning to terminate\n", id);
-                wait(nullptr);
-                updateTable(id, count);
             //Reset id for next pass
             id = 0;
         }
@@ -380,15 +387,15 @@ int main(int argc, char* argv[]) {
  */
 void printTable(int pid, int s, int ns) {
     len = snprintf(buffer, sizeof(buffer),
-                           "OSS PID: %d\t"
-                           "SysClockSecs: %d\t"
-                           "SysClockNano: %03d,%03d,%03d\n",
-                           pid, s, ns / 1000000, ns / 1000 % 1000, ns % 1000);
+                   "OSS PID: %d\t"
+                   "SysClockSecs: %d\t"
+                   "SysClockNano: %03d,%03d,%03d\n",
+                   pid, s, ns / 1000000, ns / 1000 % 1000, ns % 1000);
 
     len += snprintf(buffer + len, sizeof(buffer) - len,
                     "-----Process Table-----\n%-8s %-10s %-8s %-12s  %-12s   %-18s   %-12s   %s\n",
                     "Entry", "Occupied", "PID", "StartS(est.)", "StartN(est.)", "EndingTimeS(est.)",
-                    "EndingTimeN(est.)","MessagesSent(est)");
+                    "EndingTimeN(est.)", "MessagesSent(est)");
     for (int i = 0; i < 20; i++) {
         if (processTable[i].occupied) {
             len += snprintf(buffer + len, sizeof(buffer) - len,
@@ -477,9 +484,13 @@ int* createSharedMemory() {
  *  Function to increment the clock
  *  Adjust the incrementation value in this function
  */
-double incrementClock(int& seconds, int& nanoseconds) {
-    //Change incrementation value here!!
-    nanoseconds += 1e7;
+double incrementClock(int& seconds, int& nanoseconds, int user) {
+    if (user == 0) {
+        //Change normal incrementation value here!!
+        nanoseconds += 1e7;
+    } else
+        nanoseconds += user * 1e6;
+
 
     //Normalize clock when nanoseconds reaches/exceeds 1,000,000,000
     if (nanoseconds >= 1e9) {
@@ -530,16 +541,19 @@ void launchUser(double lifeTime, int seconds, int nanoseconds) {
         const string arg2 = to_string(lifeNanoseconds);
 
         execlp(arg0.c_str(), arg0.c_str(), arg1.c_str(), arg2.c_str(), (char*)0);
-    } else if (userpid > 0) {
+    }
+    else if (userpid > 0) {
         //Attempt to get the parent to yield the cpu
         sched_yield();
-    } else {
+    }
+    else {
         cout << stderr << "\tExec failed, terminating..." << endl;
         signal(SIGTERM, handler);
     }
 
     //Each newly launched process gets put into the q0
-    fprintf(outputFile, "Generating process with PID %d and putting it in q0 at time %d:%d\n", userpid, seconds, nanoseconds);
+    fprintf(outputFile, "OSS: :Generating process with PID %d and putting it in q0 at time %d:%d\n", userpid, seconds,
+            nanoseconds);
     q0.push_back(userpid);
     printQueues();
 
@@ -574,7 +588,7 @@ void handler(int sig) {
 }
 
 /*
- *  Function to print the three queues
+ *  Function to print the four queues
  */
 void printQueues() {
     fprintf(outputFile, "OSS: q0[");

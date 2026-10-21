@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <sys/msg.h>
 #include <random>
+#include <cmath>
 using namespace std;
 
 
@@ -41,9 +42,9 @@ int len;
 
 
 int main(int argc, char* argv[]) {
-    msgbuffer buf;
-    msgbuffer rvcbuf;
-    buf.mtype = getppid();
+    msgbuffer sndbuf;
+    msgbuffer rcvbuf;
+    sndbuf.mtype = getppid();
     int msqid = 0;
     key_t key;
 
@@ -64,9 +65,6 @@ int main(int argc, char* argv[]) {
         cout << "User:... Error in msgget" << endl;
         exit(1);
     }
-    len = snprintf(buffer, sizeof(buffer),
-                   "User %d has access to the queue\n\n", getpid());
-    write(STDOUT_FILENO, buffer, len);
 
     //Parse the arguments passed to the user
     int seconds = stoi(argv[1]);
@@ -105,14 +103,12 @@ int main(int argc, char* argv[]) {
     }
     double terminationTime = terminationSecs + terminationNano / 1e9;
 
-    len = snprintf(buffer, sizeof(buffer),
-                   "User...\tPID: %d\tPPID: %d\n"
-                   "SysClockSecs: %d\t SysClockNano: %03d,%03d,%03d\n"
-                   "TermTimeSecs: %d\t TermTimeNano: %03d,%03d,%03d\n"
-                   "--Just Starting\n\n",
-                   getpid(), getppid(), *sec, *nano / 1000000, *nano / 1000 % 1000, *nano % 1000,
-                   terminationSecs, terminationNano / 1000000, terminationNano / 1000 % 1000, terminationNano % 1000);
-    write(STDOUT_FILENO, buffer, len);
+    printf("User...\tPID: %d\tPPID: %d\n"
+           "SysClockSecs: %d\t SysClockNano: %03d,%03d,%03d\n"
+           "TermTimeSecs: %d\t TermTimeNano: %03d,%03d,%03d\n"
+           "--Just Starting\n\n",
+           getpid(), getppid(), *sec, *nano / 1000000, *nano / 1000 % 1000, *nano % 1000,
+           terminationSecs, terminationNano / 1000000, terminationNano / 1000 % 1000, terminationNano % 1000);
 
 
     /*
@@ -128,37 +124,38 @@ int main(int argc, char* argv[]) {
 
     while (true) {
         //Receive message from OSS
-        timeQuanta = msgrcv(msqid, &rvcbuf, sizeof(msgbuffer), getpid(), 0);
-        if (timeQuanta == -1) {
-            cout << "User " << getpid() << " failed to receive message from OSS!" << endl;
+        if (msgrcv(msqid, &rcvbuf, sizeof(msgbuffer), getpid(), 0) == -1) {
+            printf("User %d failed to receive message from OSS!\n", getpid());
             exit(1);
         }
-        cout << "User " << getpid() << " received a time quanta of " << timeQuanta << endl << endl;
+        timeQuanta = rcvbuf.intData;
+        printf("User %d received a time quanta of %d milliseconds\n\n", getpid(), timeQuanta);
 
-        //Check the clock
-        currentTime = *sec + *nano / 1e9;
-
-        //Determine if it is time to terminate
-        if (currentTime > terminationTime)
+        //Check the clock and determine if its time to terminate
+        if (*sec >= terminationSecs && *nano + timeQuanta * 1e6 >= terminationNano) {
+            cout << *sec << "\t" << *nano + timeQuanta * 1e6 << " milliseconds" << endl;
+            timeQuanta = *nano - timeQuanta * 1e6;
             break;
+        }
 
         //Determine option 1 [80%] or option 2 [20%]
         // randomNumber = dis(gen);
         if (randomNumber == 3) {
             //Option 2... Send message back to OSS containing a partial positive value
-            buf.mtype = getppid();
-            buf.intData = (terminationTime - currentTime) * 1e9;
-            if (msgsnd(msqid, &buf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
-                cout << "User " << getpid() << " failed to send message to OSS!" << endl;
+            sndbuf.mtype = getppid();
+            sndbuf.intData = (terminationTime - currentTime) * 1e9;
+            if (msgsnd(msqid, &sndbuf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
+                printf("User %d failed to send message to OSS!\n", getpid());
                 exit(1);
             }
-        } else {
+        }
+        else {
             //Option 1... Send message back to OSS containing the whole positive value called with
             //Send message back to OSS
-            buf.mtype = getppid();
-            buf.intData = 1;
-            if (msgsnd(msqid, &buf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
-                cout << "User " << getpid() << " failed to send message to OSS!" << endl;
+            sndbuf.mtype = getppid();
+            sndbuf.intData = timeQuanta;
+            if (msgsnd(msqid, &sndbuf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
+                printf("User %d failed to send message to OSS!\n", getpid());
                 exit(1);
             }
         }
@@ -168,7 +165,7 @@ int main(int argc, char* argv[]) {
                        "User...\tPID: %d\tPPID: %d\n"
                        "SysClockSecs: %d\t SysClockNano: %03d,%03d,%03d\n"
                        "TermTimeSecs: %d\t TermTimeNano: %03d,%03d,%03d\n"
-                       " message(s) sent since starting\n\n",
+                       "--Doing work\n\n",
                        getpid(), getppid(), *sec, *nano / 1000000, *nano / 1000 % 1000, *nano % 1000,
                        terminationSecs, terminationNano / 1000000, terminationNano / 1000 % 1000,
                        terminationNano % 1000);
@@ -179,22 +176,21 @@ int main(int argc, char* argv[]) {
     /*
      *  Print out the last message after the allotted time has elapsed
      */
-    len = snprintf(buffer, sizeof(buffer),
-                   "User...\tPID: %d\tPPID: %d\n"
-                   "SysClockSecs: %d\t SysClockNano: %03d,%03d,%03d\n"
-                   "TermTimeSecs: %d\t TermTimeNano: %03d,%03d,%03d\n"
-                   "--Terminating after sending final message to OSS after received messages\n\n",
-                   getpid(), getppid(), *sec, *nano / 1000000, *nano / 1000 % 1000, *nano % 1000,
-                   terminationSecs, terminationNano / 1000000, terminationNano / 1000 % 1000, terminationNano % 1000);
-    write(STDOUT_FILENO, buffer, len);
+    printf("User...\tPID: %d\tPPID: %d\n"
+           "SysClockSecs: %d\t SysClockNano: %03d,%03d,%03d\n"
+           "TermTimeSecs: %d\t TermTimeNano: %03d,%03d,%03d\n"
+           "--Terminating\n\n",
+           getpid(), getppid(), *sec, *nano / 1000000, *nano / 1000 % 1000, *nano % 1000,
+           terminationSecs, terminationNano / 1000000, terminationNano / 1000 % 1000, terminationNano % 1000);
 
 
     /*
      *  Send final termination message to OSS
      */
-    buf.intData = 0;
-    if (msgsnd(msqid, &buf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
-        cout << "User " << getpid() << " failed to send message to OSS!" << endl;
+    printf("User %d is sending OSS %d!\n", getpid(), timeQuanta);
+    sndbuf.intData = -timeQuanta;
+    if (msgsnd(msqid, &sndbuf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
+        printf("User %d failed to send message to OSS!\n", getpid());
         exit(1);
     }
 
@@ -215,19 +211,19 @@ int* attachSharedMemory() {
 
     int shm_key = ftok("oss.cpp", 0);
     if (shm_key == -1) {
-        cout << "User:... Error in ftok" << endl;
+        printf("User:... Error in ftok");
         exit(1);
     }
 
     int shm_id = shmget(shm_key, BUFF_SZ, 0700);
     if (shm_id == -1) {
-        cout << "User:... Error in shmget" << endl;
+        printf("User:... Error in shmget");
         exit(1);
     }
 
     int* clock = (int*)shmat(shm_id, nullptr, 0);
     if (clock == nullptr) {
-        cout << "User:... Error in shmat" << endl;
+        printf("User:... Error in shmat");
         exit(1);
     }
 
@@ -238,7 +234,7 @@ int* attachSharedMemory() {
 /*
  * A function to randomly determine the ending time of a user
  */
-void determineEndingTime(int &s, int &ns) {
+void determineEndingTime(int& s, int& ns) {
     //Initialize random engine generator
     std::random_device rd;
     std::mt19937 gen(rd());
@@ -251,13 +247,11 @@ void determineEndingTime(int &s, int &ns) {
     if (ns != 0) {
         std::uniform_real_distribution<> dis2(1, ns);
         ns = dis2(gen);
-    } else {
+    }
+    else {
         std::uniform_real_distribution<> dis2(1, 999999999);
         ns = dis2(gen);
     }
 
-
-    len = snprintf(buffer, sizeof(buffer),
-                   "User %d is now ending after %d second(s) and %d nanoseconds\n\n", getpid(), s, ns);
-    write(STDOUT_FILENO, buffer, len);
+    printf("User %d is now ending after %d second(s) and %d nanoseconds\n\n", getpid(), s, ns);
 }
