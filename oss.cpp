@@ -235,6 +235,7 @@ int main(int argc, char* argv[]) {
      */
     //Calculate next time to print process table
     double printProcessTable = currentTime + 0.5;
+
     int id = 0; //Hold the process id of next user to send message to
     int q = -1; //Hold the queue number that OSS is dispatching from
     int timeQuanta = 0;

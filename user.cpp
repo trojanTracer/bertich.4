@@ -50,19 +50,19 @@ int main(int argc, char* argv[]) {
 
     //Immediately return if not called with 3 arguments
     if (argc != 3) {
-        cout << "User process must be called using 3 arguments" << endl;
+        printf("User process must be called using 3 arguments\n");
         exit(1);
     }
 
     //Get a key for our message queue
     if ((key = ftok("msgq.txt", 1)) == -1) {
-        cout << "User:... Error in ftok" << endl;
+        printf("User:... Error in ftok\n");
         exit(1);
     }
 
     //Create our message queue
     if ((msqid = msgget(key, PERMS)) == -1) {
-        cout << "User:... Error in msgget" << endl;
+        printf("User:... Error in msgget\n");
         exit(1);
     }
 
@@ -101,7 +101,6 @@ int main(int argc, char* argv[]) {
         terminationNano -= 1e9;
         terminationSecs++;
     }
-    double terminationTime = terminationSecs + terminationNano / 1e9;
 
     printf("User...\tPID: %d\tPPID: %d\n"
            "SysClockSecs: %d\t SysClockNano: %03d,%03d,%03d\n"
@@ -114,14 +113,14 @@ int main(int argc, char* argv[]) {
     /*
      *  Worker loop to send and receive messages until its termination time is reached
      */
-    //Initialize random engine generator
     int randomOption = 0;
     int randomTime = 0;
     int timeQuanta = 0;
+
+    //Initialize random engine generator
     std::random_device rd;
     std::mt19937 gen(rd());
     std::uniform_int_distribution<> option(1, 5);
-    std::uniform_int_distribution<> time(0, timeQuanta);
 
     while (true) {
         //Receive message from OSS
@@ -143,17 +142,17 @@ int main(int argc, char* argv[]) {
         randomOption = option(gen);
 
         if (randomOption == 3) {
-            //Option 2... Send message back to OSS containing a partial random positive value
+            //Option 2... Send message back to OSS containing a partial random positive value and then block
+            std::uniform_int_distribution<> time(0, timeQuanta);
             randomTime = time(gen);
-            cout << "The random time chosen was " << 15 << endl;
-            sndbuf.intData = 15;
+            sndbuf.intData = randomTime;
             if (msgsnd(msqid, &sndbuf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
                 printf("User %d failed to send message to OSS!\n", getpid());
                 exit(1);
             }
         }
         else {
-            //Option 1... Send message back to OSS containing the whole positive value called with
+            //Option 1... Send message back to OSS containing the whole positive time quanta called with
             sndbuf.intData = timeQuanta;
             if (msgsnd(msqid, &sndbuf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
                 printf("User %d failed to send message to OSS!\n", getpid());
@@ -211,19 +210,19 @@ int* attachSharedMemory() {
 
     int shm_key = ftok("oss.cpp", 0);
     if (shm_key == -1) {
-        printf("User:... Error in ftok");
+        printf("User:... Error in ftok\n");
         exit(1);
     }
 
     int shm_id = shmget(shm_key, BUFF_SZ, 0700);
     if (shm_id == -1) {
-        printf("User:... Error in shmget");
+        printf("User:... Error in shmget\n");
         exit(1);
     }
 
     int* clock = (int*)shmat(shm_id, nullptr, 0);
     if (clock == nullptr) {
-        printf("User:... Error in shmat");
+        printf("User:... Error in shmat\n");
         exit(1);
     }
 
