@@ -298,7 +298,7 @@ int main(int argc, char* argv[]) {
                     break;
                 index++;
             }
-            processTable[index].serviceTimeNano += sndbuf.intData;
+            processTable[index].serviceTimeNano += sndbuf.intData * 1e6;
 
             //Normalize clock when nanoseconds reaches/exceeds 1,000,000,000
             if (processTable[index].serviceTimeNano >= 1e9) {
@@ -341,13 +341,13 @@ int main(int argc, char* argv[]) {
                 q++;
 
                 if (q == 1) {
-                    q1.push_front(id);
+                    q1.push_back(id);
                     fprintf(outputFile, "OSS: Process %d used all of its time... Moving it to q1 queue\n", id);
                 } else if (q == 2) {
-                    q2.push_front(id);
+                    q2.push_back(id);
                     fprintf(outputFile, "OSS: Process %d used all of its time... Moving it to q2 queue\n", id);
                 } else {
-                    q2.push_front(id);
+                    q2.push_back(id);
                     fprintf(outputFile, "OSS: Process %d used all of its time... Keeping it in q2 queue\n", id);
                 }
 
@@ -358,15 +358,19 @@ int main(int argc, char* argv[]) {
                 incrementClock(*sec, *nano, -timeQuanta);
 
                 fprintf(outputFile, "OSS: User %d is planning to terminate\n", id);
+                printf("User %d is planning to terminate\n", id);
 
                 wait(nullptr);
                 deleteEntry(id, count);
+
+                printQueues();
             }
             else {
                 //User only used its partial time quanta and is going to block
                 incrementClock(*sec, *nano, timeQuanta);
 
                 fprintf(outputFile, "OSS: Process %d used only %dms and will block for 200ms\n", id, timeQuanta);
+                printf("User %d is planning to block until ", id);
                 blockProcess(id, *sec, *nano);
             }
 
@@ -388,7 +392,7 @@ int main(int argc, char* argv[]) {
 
 
     /*
-     *  Check if process table is truly empty and print the final summary
+     *  Check if process table and queues are truly empty and print the final summary
      */
     bool flag = false;
     for (auto & i : processTable)
@@ -398,7 +402,12 @@ int main(int argc, char* argv[]) {
         printf("Process table is not empty!\n");
         signal(SIGTERM, handler);
     }
+    if (!q0.empty() || !q1.empty() || !q2.empty()) {
+        printf("Queues are not empty!\n");
+        signal(SIGTERM, handler);
+    }
 
+    fprintf(outputFile, "\nOSS Terminating... \tPID: %d\tPPID: %d\n", getpid(), getppid());
     printf("\nOSS Terminating... \tPID: %d\tPPID: %d\n", getpid(), getppid());
     printf("%d user(s) were launched and terminated\n", total);
 
@@ -423,7 +432,7 @@ int main(int argc, char* argv[]) {
  */
 void printTable(int pid, int s, int ns) {
     len = snprintf(buffer, sizeof(buffer),
-                   "OSS PID: %d\t"
+                   "\nOSS PID: %d\t"
                    "SysClockSecs: %d\t"
                    "SysClockNano: %03d,%03d,%03d\n",
                    pid, s, ns / 1000000, ns / 1000 % 1000, ns % 1000);
@@ -523,7 +532,7 @@ int* createSharedMemory() {
 double incrementClock(int& seconds, int& nanoseconds, int user) {
     if (user == 0) {
         //Change normal incrementation value here!!
-        nanoseconds += 1e7;
+        nanoseconds += 1e5;
     }
     else
         nanoseconds += user * 1e6;
@@ -665,7 +674,7 @@ void blockProcess(int id, int s, int n) {
     while (processTable[index].pid != id)
         index++;
 
-    processTable[index].blocked = true;
+    processTable[index].blocked = 1;
     processTable[index].eventWaitSec = s;
     processTable[index].eventWaitNano = n + 200 * 1e6;
 
@@ -678,6 +687,8 @@ void blockProcess(int id, int s, int n) {
     //Put blocked process into the queue
     blocked.push_back(id);
 
+    printf("%d:%d\n", processTable[index].eventWaitSec, processTable[index].eventWaitNano);
+
     printQueues();
 }
 
@@ -688,12 +699,18 @@ void blockProcess(int id, int s, int n) {
 void unblockProcess(int s, int n) {
     for (auto& i : processTable) {
         if (i.occupied && i.blocked) {
-            if (i.eventWaitSec >= s && i.eventWaitNano >= n) {
-                i.blocked = false;
+            if (s >= i.eventWaitSec && n >= i.eventWaitNano) {
+                fprintf(outputFile, "OSS: Process %d has become unblocked\n", i.pid);
+                fprintf(outputFile, "OSS: Moving process %d from the blocked queue to q0\n", i.pid);
+                i.blocked = 0;
+                i.eventWaitSec = 0;
+                i.eventWaitNano = 0;
 
                 //Put the process in q0 and remove from the blocked queue
                 q0.push_back(i.pid);
                 blocked.pop_front();
+
+                printQueues();
             }
         }
     }

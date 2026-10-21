@@ -102,12 +102,15 @@ int main(int argc, char* argv[]) {
         terminationSecs++;
     }
 
-    printf("User...\tPID: %d\tPPID: %d\n"
-           "SysClockSecs: %d\t SysClockNano: %03d,%03d,%03d\n"
-           "TermTimeSecs: %d\t TermTimeNano: %03d,%03d,%03d\n"
-           "--Just Starting\n\n",
-           getpid(), getppid(), *sec, *nano / 1000000, *nano / 1000 % 1000, *nano % 1000,
-           terminationSecs, terminationNano / 1000000, terminationNano / 1000 % 1000, terminationNano % 1000);
+    len = snprintf(buffer, sizeof(buffer),
+                   "User...\tPID: %d\tPPID: %d\n"
+                   "SysClockSecs: %d\t SysClockNano: %03d,%03d,%03d\n"
+                   "TermTimeSecs: %d\t TermTimeNano: %03d,%03d,%03d\n"
+                   "--Just Starting\n\n",
+                   getpid(), getppid(), *sec, *nano / 1000000, *nano / 1000 % 1000, *nano % 1000,
+                   terminationSecs, terminationNano / 1000000, terminationNano / 1000 % 1000,
+                   terminationNano % 1000);
+    write(STDOUT_FILENO, buffer, len);
 
 
     /*
