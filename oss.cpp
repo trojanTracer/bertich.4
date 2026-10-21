@@ -28,10 +28,9 @@ void launchUser(double, int, int);
 void fillTable(pid_t, int, int);
 void printTable(int, int, int);
 void handler(int);
-void sendMessage();
 void printQueues();
 void blockProcess(int, int, int);
-void unblockProcess(int, int);
+int unblockProcess(int, int);
 
 
 /*
@@ -77,7 +76,12 @@ deque<int> q1;           //Queue 1 with 50 ms time quanta. Holds the PID
 deque<int> q2;           //Queue 2 with 100 ms time quanta. Holds the PID
 deque<int> blocked;      //Blocked queue. Holds the PID
 int logLines = 0;        //Hold the number of log lines
+int overHeadTime[2];     //Hold the time OSS held the CPU [sec, ns]
+int cpuTime[2];          //Hold the time a user process held the CPU [sec, ns]
 int totalRunTimeSeconds, totalRunTimeNano;
+
+//Change the normal block increment value here!!
+int const CLOCKINCREMENT = 5e5;
 
 
 int main(int argc, char* argv[]) {
@@ -207,26 +211,28 @@ int main(int argc, char* argv[]) {
 
     //Launch the first user and fill PCB
     launchUser(lifeTime, *sec, *nano);
+    incrementClock(*sec, *nano, 0);
     printTable(getpid(), *sec, *nano);
     count++;
     total++;
 
     //Determine the next launch time
-    double currentTime = 0;
     double nextLaunchTime = iter;
 
     //Continue launching until simul is reached abiding by the specified interval period
     while (count < simul && total < proc) {
-        currentTime = incrementClock(*sec, *nano, 0);
+        incrementClock(*sec, *nano, 0);
+        fprintf(outputFile, "OSS: OSS spent %dns waiting to launch next process\n", CLOCKINCREMENT);
 
-        if (currentTime >= nextLaunchTime) {
+        if (*sec + *nano >= nextLaunchTime) {
             launchUser(lifeTime, *sec, *nano);
+            incrementClock(*sec, *nano, 0);
             printTable(getpid(), *sec, *nano);
             count++;
             total++;
 
             //Update next launch window
-            nextLaunchTime = currentTime + iter;
+            nextLaunchTime = *sec + *nano + iter;
         }
     }
 
@@ -235,7 +241,7 @@ int main(int argc, char* argv[]) {
      *  Continue to loop until until theres no more users to launch and all users have expired
      */
     //Calculate next time to print process table
-    double printProcessTable = currentTime + 0.5;
+    double printProcessTable = *sec + *nano + 0.5;
 
     int id = 0; //Hold the process id of next user to send message to
     int q = -1; //Hold the queue number that OSS is dispatching from
@@ -244,26 +250,27 @@ int main(int argc, char* argv[]) {
 
     while (total < proc || count > 0) {
         //Determine if a new user should be launched abiding by the rules
-        if (count < simul && total < proc && currentTime >= nextLaunchTime) {
+        if (count < simul && total < proc && *sec + *nano >= nextLaunchTime) {
             launchUser(lifeTime, *sec, *nano);
-
+            incrementClock(*sec, *nano, 0);
+            printTable(getpid(), *sec, *nano);
             count++;
             total++;
 
             //Update next launch window
-            nextLaunchTime = currentTime + iter;
+            nextLaunchTime = *sec + *nano + iter;
         }
 
 
-        //Increment the clock
-        currentTime = incrementClock(*sec, *nano, 0);
-
-
         //Determine if any blocked process should be changed to ready
-        unblockProcess(*sec, *nano);
+        int const flag = unblockProcess(*sec, *nano);
 
         //Increment the clock
-        currentTime = incrementClock(*sec, *nano, 0);
+        if (flag && logLines < 10000) {
+            fprintf(outputFile, "OSS: OSS spent %dns unblocking processes\n", CLOCKINCREMENT);
+            logLines++;
+            incrementClock(*sec, *nano, 0);
+        }
 
 
         //Check if there is a process ready to run
@@ -284,10 +291,12 @@ int main(int argc, char* argv[]) {
             q2.pop_front();
             sndbuf.intData = 100;
             q = 2;
-        }
-        else {
-            //Increment the clock
-            currentTime = incrementClock(*sec, *nano, 0);
+        } else {
+            if (logLines < 10000) {
+                fprintf(outputFile, "OSS: OSS spent %dns waiting to dispatch a process\n", CLOCKINCREMENT);
+                logLines++;
+            }
+            incrementClock(*sec, *nano, 0);
         }
 
 
@@ -311,9 +320,12 @@ int main(int argc, char* argv[]) {
             sndbuf.mtype = id;
 
             if (logLines < 10000) {
-                fprintf(outputFile, "OSS: Dispatching process with PID %d from q%d at time %d:%d\n", id, q, *sec, *nano);
-                logLines++;
+                fprintf(outputFile, "OSS: Dispatching process with PID %d from q%d at time %d:%d\n", id, q, *sec,
+                        *nano);
+                fprintf(outputFile, "OSS: OSS spent %dns dispatching process %d\n", CLOCKINCREMENT, id);
+                logLines += 2;
             }
+            incrementClock(*sec, *nano, 0);
 
             printf("OSS sent process %d a time quanta of %d\n\n", id, sndbuf.intData);
 
@@ -331,12 +343,15 @@ int main(int argc, char* argv[]) {
             timeQuanta = rcvbuf.intData;
             if (timeQuanta >= 0) {
                 if (logLines < 10000) {
-                    fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %dms\n", id, timeQuanta);
+                    fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %.0fns\n", id,
+                            timeQuanta * 1e6);
                     logLines++;
                 }
-            } else {
+            }
+            else {
                 if (logLines < 10000) {
-                    fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %dms\n", id, -timeQuanta);
+                    fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %.0fns\n", id,
+                            -timeQuanta * 1e6);
                     logLines++;
                 }
             }
@@ -358,13 +373,15 @@ int main(int argc, char* argv[]) {
                         fprintf(outputFile, "OSS: Process %d used all of its time... Moving it to q1 queue\n", id);
                         logLines++;
                     }
-                } else if (q == 2) {
+                }
+                else if (q == 2) {
                     q2.push_back(id);
                     if (logLines < 10000) {
                         fprintf(outputFile, "OSS: Process %d used all of its time... Moving it to q2 queue\n", id);
                         logLines++;
                     }
-                } else {
+                }
+                else {
                     q2.push_back(id);
                     if (logLines < 10000) {
                         fprintf(outputFile, "OSS: Process %d used all of its time... Keeping it in q2 queue\n", id);
@@ -394,7 +411,8 @@ int main(int argc, char* argv[]) {
                 incrementClock(*sec, *nano, timeQuanta);
 
                 if (logLines < 10000) {
-                    fprintf(outputFile, "OSS: Process %d used only %dms and will block for 200ms\n", id, timeQuanta);
+                    fprintf(outputFile, "OSS: Process %d used only %.0fns and will block for %.0fns\n",
+                        id, timeQuanta * 1e6, 200 * 1e6);
                     logLines++;
                 }
                 printf("User %d is planning to block until ", id);
@@ -409,20 +427,20 @@ int main(int argc, char* argv[]) {
 
 
         //Output process table every half second of simulated time
-        if (currentTime >= printProcessTable) {
+        if (printProcessTable >= *sec + *nano) {
             printTable(getpid(), *sec, *nano);
 
             //Update next time interval
-            printProcessTable = currentTime + 0.5;
+            printProcessTable = *sec + *nano + 0.5;
         }
     }
 
 
     /*
-     *  Check if process table and queues are truly empty and print the final summary
+     *  Check if process table and queues are truly empty
      */
     bool flag = false;
-    for (auto & i : processTable)
+    for (auto& i : processTable)
         if (i.occupied)
             flag = true;
     if (flag) {
@@ -434,13 +452,20 @@ int main(int argc, char* argv[]) {
         signal(SIGTERM, handler);
     }
 
-    if (logLines < 10000) {
-        fprintf(outputFile, "\nOSS Terminating... \tPID: %d\tPPID: %d\n", getpid(), getppid());
-        logLines++;
-    }
+
+    /*
+     *  Determine statistics of CPU efficiency and print final summary
+     */
+    double cpuUtilization = (*sec + *nano) / (cpuTime[0] + cpuTime[1]);
+
+    fprintf(outputFile, "System clock is at %d:%d\n", *sec, *nano);
+    fprintf(outputFile, "CPU time is at %d:%d\n", cpuTime[0], cpuTime[1]);
+
+    fprintf(outputFile, "\nOSS Terminating... \tPID: %d\tPPID: %d\n", getpid(), getppid());
     printf("\nOSS Terminating... \tPID: %d\tPPID: %d\n", getpid(), getppid());
     printf("%d user(s) were launched and terminated\n", total);
 
+    fprintf(outputFile, "Total CPU utilization %0.2f%%\n", cpuUtilization * 100);
 
     /*
      *  End of program
@@ -566,17 +591,31 @@ int* createSharedMemory() {
  */
 double incrementClock(int& seconds, int& nanoseconds, int user) {
     if (user == 0) {
-        //Change normal incrementation value here!!
-        nanoseconds += 1e5;
+        //User == 0 is OSS running on the CPU
+        nanoseconds += CLOCKINCREMENT;
+        overHeadTime[1] += CLOCKINCREMENT;
     }
-    else
-        nanoseconds += user * 1e6;
+    else {
+        //User != 0 is a user process running on the CPU
+        nanoseconds += user * 1e5;
+        cpuTime[1] += user * 1e5;
+    }
 
 
     //Normalize clock when nanoseconds reaches/exceeds 1,000,000,000
     if (nanoseconds >= 1e9) {
         nanoseconds -= 1e9;
         seconds++;
+    }
+
+    if (overHeadTime[1] >= 1e9) {
+        overHeadTime[1] -= 1e9;
+        overHeadTime[0]++;
+    }
+
+    if (cpuTime[1] >= 1e9) {
+        cpuTime[1] -= 1e9;
+        cpuTime[0]++;
     }
 
     return seconds + nanoseconds / 1e9;
@@ -636,8 +675,10 @@ void launchUser(double lifeTime, int seconds, int nanoseconds) {
 
     //Each newly launched process gets put into the q0
     if (logLines < 10000) {
-        fprintf(outputFile, "OSS: :Generating process with PID %d and putting it in q0 at time %d:%d\n", userpid, seconds,
+        fprintf(outputFile, "OSS: Generating process with PID %d and putting it in q0 at time %d:%d\n", userpid,
+                seconds,
                 nanoseconds);
+        fprintf(outputFile, "OSS: OSS spent %dns launching a new process\n", CLOCKINCREMENT);
         logLines++;
     }
     q0.push_back(userpid);
@@ -737,7 +778,9 @@ void blockProcess(int id, int s, int n) {
 /*
  *  Function to go through process table and and unblock processes that need to be unblocked
  */
-void unblockProcess(int s, int n) {
+int unblockProcess(int s, int n) {
+    int flag = 0;
+
     for (auto& i : processTable) {
         if (i.occupied && i.blocked) {
             if (s >= i.eventWaitSec && n >= i.eventWaitNano) {
@@ -753,9 +796,12 @@ void unblockProcess(int s, int n) {
                 //Put the process in q0 and remove from the blocked queue
                 q0.push_back(i.pid);
                 blocked.pop_front();
-
-                printQueues();
+                flag = 1;
             }
         }
     }
+    if (flag)
+        printQueues();
+
+    return flag;
 }
