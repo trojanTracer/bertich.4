@@ -8,10 +8,11 @@ Example of how to run the project:
 
 
 Project Challenges:
-    1) Attempted for user to receive a message from OSS and then print out the argument passed. The user always
-        printed 8 as the time quanta passed to it. This number never changed and I was like whattttt how. It wasn’t
-        until I hopped in the shower that I realized it’s printing the size of the two bytes of the message queue
-        and I should be using the data structure I defined to get the data I want.
+    1) Initially, I attempted to have the user process receive a message from OSS and print the time quantum that was
+        passed. However, the user kept printing 8 regardless of the value OSS sent. I couldn't figure out why the number
+        never changed until I was in the shower and realized I was printing the return value of msgrcv(), which
+        represents the number of bytes received rather than the actual message data. I corrected this by accessing the
+        intData member of the message structure I had defined.
 
     2) When a user process chooses to block it picks a random number from zero to its given time quanta. Except I
         would continually receive a negative number back from the user process. To make sure it worked I just hard
@@ -23,12 +24,15 @@ Project Challenges:
     3) A process will choose to block and then immediately after it will unblock and be scheduled from q0 although
         there are other processes that should have been scheduled before it gets to run again. I looked at my logic
         that determined if a process is ready to become unblocked and realized that the logic was backwards. A quick
-        switch of the logic and now it works fine.
+        reverse of the logic and now it works fine.
 
-    4) Randomly the program would not properly finish its execution. I determined this always happened when multiple
-        processes were blocked. What happens is OSS runs through the process table and finds entry A is ready to
-        unblock. However, entry B is first in the queue. So OSS removes B from the front of the queue and puts a
-        duplicate entry of A into q0. Now entry A is in two different queues and doesn't allow the program to finish.
+    4) One of the biggest challenges I encountered was an intermittent deadlock between OSS and the user processes.
+        Initially, I suspected messages were being lost, but after adding debugging statements and running repeated
+        tests, I discovered that some processes were terminating with a time quantum of zero. Since my program uses
+        negative values to indicate termination, sending -0 resulted in OSS interpreting the message as a request to
+        block. OSS would then attempt to schedule a process that had already terminated, causing it to wait indefinitely
+        for a response. I resolved this by ensuring that termination messages always contain a negative value. After
+        implementing the fix, the program successfully completed 500 consecutive tests without a failure.
 
     5) I didn't like how many print statements were wasted on OSS waiting to dispatch. Instead I setup a flag and a
         total wait time variable so that after all the waiting is over only one statement is logged.
@@ -37,9 +41,16 @@ Project Challenges:
 Generative AI used: ChatGPT
 
 Prompts and Summary:
-    This program will randomly not finish execution. And I can't pinpoint where the flaw is. *posts code*
-    Well I thought I had the right idea with the determination logic but apparently I was missing certain situations
-    by not converting everything into nanoseconds and just comparing those two values.
+    1) I told chat that my program will randomly not finish execution. And I can't pinpoint where the flaw is. After
+        posting my code it came back with a problem regarding my termination logic in user.cpp. I thought I had the
+        right idea with the logic but apparently I was missing certain situations by not converting everything into
+        nanoseconds and just comparing those two values. For some reason though I still felt things weren't right.
+
+    2) I asked chat to write me a bash script to run the program 100+ times in a row and count the number of successful
+        / failed executions. I also wanted failed executions to save their output so I could inspect them. This lead me
+        to realize that there was still a problem with the program deadlocking leading me to solve challenge #4.
+
+    3) Other than that no other prompts or AI usage were used in the creation of this project.
 
     I did look at W3schools.com to find the dequeues. At first I used the regular queues but then determined they
     were not affective considering I also had to integrate through the queue which was not doable for regular queues

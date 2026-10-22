@@ -332,7 +332,7 @@ int main(int argc, char* argv[]) {
             }
             incrementClock(*sec, *nano, 0);
 
-            printf("OSS sent process %d a time quanta of %.0fns\n\n", id, sndbuf.intData * 1e6);
+            printf("OSS sent process %d a time quanta of %.0fns\n", id, sndbuf.intData * 1e6);
 
             if (msgsnd(msqid, &sndbuf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
                 printf("OSS failed to send message to user %d!\n", id);
@@ -420,7 +420,7 @@ int main(int argc, char* argv[]) {
                         id, timeQuanta * 1e6, 200 * 1e6);
                     logLines++;
                 }
-                printf("User %d is planning to block until ", id);
+                printf("At %d:%d user %d has planned to block until ", *sec, *nano, id);
                 blockProcess(id, *sec, *nano);
             }
 
@@ -794,6 +794,7 @@ int unblockProcess(int s, int n) {
         if (processTable[i].occupied && processTable[i].blocked) {
             if (s > processTable[i].eventWaitSec || s == processTable[i].eventWaitSec &&
                 n >= processTable[i].eventWaitNano) {
+                printf("OSS is unblocking process %d at %d:%d\n", processTable[i].pid, s, n);
                 if (logLines < 10000) {
                     fprintf(outputFile, "OSS: Process %d has become unblocked\n", processTable[i].pid);
                     fprintf(outputFile, "OSS: Moving process %d from the blocked queue to q0\n", processTable[i].pid);

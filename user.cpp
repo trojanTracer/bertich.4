@@ -132,7 +132,7 @@ int main(int argc, char* argv[]) {
             exit(1);
         }
         timeQuanta = rcvbuf.intData;
-        printf("User %d received a time quanta of %d milliseconds\n\n", getpid(), timeQuanta);
+        printf("User %d received a time quanta of %.0fns\n\n", getpid(), timeQuanta * 1e5);
 
         //Check the clock and determine if its time to terminate or a process will reach its time with the quanta
         double currentTime = *sec * 1e9 + *nano;
@@ -191,7 +191,7 @@ int main(int argc, char* argv[]) {
     /*
      *  Send final termination message to OSS
      */
-    sndbuf.intData = -timeQuanta;
+    sndbuf.intData = (timeQuanta == 0) ? -1 : -timeQuanta;
     if (msgsnd(msqid, &sndbuf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
         printf("User %d failed to send message to OSS!\n", getpid());
         exit(1);
