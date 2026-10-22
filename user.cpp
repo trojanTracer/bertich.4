@@ -127,16 +127,18 @@ int main(int argc, char* argv[]) {
 
     while (true) {
         //Receive message from OSS
-        if (msgrcv(msqid, &rcvbuf, sizeof(msgbuffer), getpid(), 0) == -1) {
+        if (msgrcv(msqid, &rcvbuf, sizeof(msgbuffer) - sizeof(long), getpid(), 0) == -1) {
             printf("User %d failed to receive message from OSS!\n", getpid());
             exit(1);
         }
         timeQuanta = rcvbuf.intData;
         printf("User %d received a time quanta of %d milliseconds\n\n", getpid(), timeQuanta);
 
-        //Check the clock and determine if its time to terminate
-        if (*sec >= terminationSecs && *nano + timeQuanta * 1e6 >= terminationNano) {
-            timeQuanta = abs((terminationNano - *nano) / 1e6);
+        //Check the clock and determine if its time to terminate or a process will reach its time with the quanta
+        double currentTime = *sec * 1e9 + *nano;
+        double terminationTime = terminationSecs * 1e9 + terminationNano;
+        if (currentTime + timeQuanta * 1e5 >= terminationTime) {
+            timeQuanta = abs((terminationTime - currentTime) / 1e5);
             break;
         }
 
