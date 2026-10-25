@@ -139,6 +139,7 @@ int main(int argc, char* argv[]) {
         double terminationTime = terminationSecs * 1e9 + terminationNano;
         if (currentTime + timeQuanta * 1e5 >= terminationTime) {
             timeQuanta = abs((terminationTime - currentTime) / 1e5);
+            sndbuf.intData = -timeQuanta;
             break;
         }
 
@@ -147,7 +148,7 @@ int main(int argc, char* argv[]) {
 
         if (randomOption == 3) {
             //Option 2... Send message back to OSS containing a partial random positive value and then block
-            std::uniform_int_distribution<> time(0, timeQuanta);
+            std::uniform_int_distribution<> time(1, timeQuanta);
             randomTime = time(gen);
             sndbuf.intData = randomTime;
             if (msgsnd(msqid, &sndbuf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
@@ -191,7 +192,6 @@ int main(int argc, char* argv[]) {
     /*
      *  Send final termination message to OSS
      */
-    sndbuf.intData = (timeQuanta == 0) ? -1 : -timeQuanta;
     if (msgsnd(msqid, &sndbuf, sizeof(msgbuffer) - sizeof(long), 0) == -1) {
         printf("User %d failed to send message to OSS!\n", getpid());
         exit(1);

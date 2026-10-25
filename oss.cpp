@@ -396,7 +396,7 @@ int main(int argc, char* argv[]) {
 
                 printQueues();
             }
-            else if (timeQuanta < 0) {
+            else if (timeQuanta <= 0) {
                 //User is going to terminate
                 incrementClock(*sec, *nano, -timeQuanta);
 
