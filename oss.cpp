@@ -94,7 +94,7 @@ int main(int argc, char* argv[]) {
      */
     signal(SIGALRM, handler);
     signal(SIGINT, handler);
-    alarm(1);
+    alarm(3);
 
     /*
      *  Parse the command line arguments (-h -n -s -t -i)
@@ -313,7 +313,7 @@ int main(int argc, char* argv[]) {
                     break;
                 index++;
             }
-            processTable[index].serviceTimeNano += sndbuf.intData * 1e5;
+            processTable[index].serviceTimeNano += sndbuf.intData * 1e6;
 
             //Normalize clock when nanoseconds reaches/exceeds 1,000,000,000
             if (processTable[index].serviceTimeNano >= 1e9) {
@@ -349,14 +349,14 @@ int main(int argc, char* argv[]) {
             if (timeQuanta >= 0) {
                 if (logLines < 10000) {
                     fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %.0fns\n", id,
-                            timeQuanta * 1e5);
+                            timeQuanta * 1e6);
                     logLines++;
                 }
             }
             else {
                 if (logLines < 10000) {
                     fprintf(outputFile, "OSS: Receiving that process with PID %d ran for %.0fns\n", id,
-                            -timeQuanta * 1e5);
+                            -timeQuanta * 1e6);
                     logLines++;
                 }
             }
@@ -605,8 +605,8 @@ double incrementClock(int& seconds, int& nanoseconds, int user) {
     }
     else {
         //User != 0 is a user process running on the CPU
-        nanoseconds += user * 1e5;
-        cpuTime[1] += user * 1e5;
+        nanoseconds += user * 1e6;
+        cpuTime[1] += user * 1e6;
     }
 
 
