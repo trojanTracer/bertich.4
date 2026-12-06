@@ -56,3 +56,9 @@ Prompts and Summary:
     I did look at W3schools.com to find the dequeues. At first I used the regular queues but then determined they
     were not affective considering I also had to integrate through the queue which was not doable for regular queues
     but was for dequeues.
+
+
+Project Purpose:
+The purpose of this project is to simulate CPU scheduling within an operating system through the implementation of a Multilevel Feedback Queue (MLFQ) scheduling algorithm. Building upon the process management and interprocess communication mechanisms established in previous projects, the operating system simulator dynamically assigns processes to three priority queues with varying time quantum allocations based on process execution behavior.
+
+Additionally, the project demonstrates process state transitions, priority adjustment, simulated I/O interruptions, blocked process management, and CPU time allocation. The simulated system clock accounts for process execution, scheduling overhead, and CPU idle time. Detailed system logging and performance statistics are incorporated to evaluate scheduling behavior and overall CPU utilization.
